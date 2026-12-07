@@ -471,6 +471,7 @@ export class ModelUIState {
                 console.log("Receive ClearCurrentAnimation");
                 break;
             case "AddAnimationClip":
+            case "ReplaceAnimationClip":
                 this.guiHasAnimation = true;
                 // check for existing clip with same uuid?
                 for (let existingClip of this.viewerState.animations) {
@@ -659,16 +660,30 @@ export class ModelUIState {
         let clip = AnimationClip.parse(clipMessage.Clip);
         //console.log(`Adding Animation Clip: Name=${clip.name}, Duration=${clip.duration}`);
         const startTime = this.getClipStartTime(clip);
-        this.viewerState.animations.push(clip);
-        this.viewerState.isDollyAnimation.push(false)
-        this.viewerState.animationStartTimes.push(startTime);
-        const index = this.viewerState.animations.length - 1;
+        var existingIndex = -1;
+        if (clipMessage.oldClip !== undefined) {
+            for (let existingClip of this.viewerState.animations) {
+                if (existingClip.uuid === clipMessage.oldClip) {
+                    existingIndex = this.viewerState.animations.indexOf(existingClip);
+                    this.viewerState.animations[existingIndex] = clip;
+                    this.viewerState.animationChange.push({index:existingIndex, operation:"update"});
+                    break;
+                }
+            }
+        }
+        else {
+            this.viewerState.animations.push(clip);
+            this.viewerState.isDollyAnimation.push(false);
+            existingIndex = this.viewerState.animations.length - 1;
+            const clipRoot = clipMessage.Root;
+            this.viewerState.animationRoots.push(this.nodeDictionary[clipRoot]);
+            this.viewerState.animationStartTimes.push(startTime);
+            this.viewerState.animationChange.push({index:existingIndex, operation:"add"});
+        }
+        const index = existingIndex
         //console.log(`Creating Animation Clip: Name=${clip.name}, Duration=${clip.duration}`);
-        const clipRoot = clipMessage.Root;
         //console.log(`  Root Object UUID: ${clipRoot}`);
         //console.log(`  Root Object Name: ${this.nodeDictionary[clipRoot]?.name}`);
-        this.viewerState.animationRoots.push(this.nodeDictionary[clipRoot]);
-        this.viewerState.animationChange.push({index:index, operation:"add"});
         this.viewerState.setAnimationsNeedUpdate(true)
         this.processingSocketMessage = false;
         if (clipMessage.Clip.composite !== undefined && clipMessage.Clip.composite === true) {
