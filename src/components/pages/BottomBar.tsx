@@ -136,10 +136,12 @@ const BottomBar = React.forwardRef(function CustomContent(
         }
         else {
           curState.viewerState.setAnimating(true);
-          // If starting animation, reset time to 0
-          curState.viewerState.setCurrentAnimationTime(0);
-          setCurrentTimeDisplay(formatTime(0));
-          curState.viewerState.animationChange.push({index:dollyIndexInAnimations, operation:"start"});
+          // Start at the selected clip's actual timeline offset.
+          const startTime = curState.viewerState.animationStartTimes[dollyIndexInAnimations] ?? 0;
+          curState.viewerState.currentAnimationTime=startTime;
+          setCurrentTimeDisplay(formatTime(startTime));
+          curState.viewerState.animationChange.push({index:dollyIndexInAnimations, 
+            operation:"start", startTime: startTime, endTime: totalDuration});
           curState.viewerState.setAnimationsNeedUpdate(true)
 
         }
@@ -168,6 +170,7 @@ const BottomBar = React.forwardRef(function CustomContent(
         // Force the animation to update immediately when manually scrubbing
         if (!viewerState.animating) {
           // This will trigger the scene to update the animation pose
+          curState.viewerState.animationChange.push({index:-1, operation:"timeChange", time: newTime});
           curState.viewerState.animationsNeedUpdate = true;
         }
         else {

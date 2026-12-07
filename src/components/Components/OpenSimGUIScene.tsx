@@ -88,6 +88,7 @@ class MultiMixerTimeline {
       if (next - this.start > span && !curState.guiAnimationLoop) {
         //console.log("Animation time exceeded end, stopping ...");
         this.time = this.end;
+        curState.viewerState.setAnimating(false);
       }
       else if (next - this.start < 0) {
         //console.log("Animation time went below start, stopping ...");
@@ -304,6 +305,8 @@ const OpenSimGUIScene: React.FC<OpenSimSceneProps> = ({ currentModelPath, suppor
           }
         }
         else if (change.operation === "start") {
+          if (change.startTime !== undefined) timeline.seek(change.startTime);
+          if (change.endTime !== undefined) timeline.setRange(change.startTime, change.endTime);
           timeline.startAnimation();
         }
         else if (change.operation === "timeChange"){
