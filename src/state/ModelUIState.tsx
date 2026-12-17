@@ -539,11 +539,11 @@ export class ModelUIState {
             case "AnimationTime":
                 //console.log("Receive AnimationTimeUpdate time="+parsedMessage.time);
                 console.log("Receive AnimationTimeUpdate time="+parsedMessage.time);
-                if (this.viewerState.animating && this.viewerState.animationChange.length > 0){
-                    const change = this.viewerState.animationChange[0] as {index:number, operation:string}
-                    if (change.operation === "timeChange") 
-                        this.viewerState.animationChange.splice(0, 1); 
-                }
+                //if (this.viewerState.animating && this.viewerState.animationChange.length > 0){
+                //    const change = this.viewerState.animationChange[0] as {index:number, operation:string}
+                //    if (change.operation === "timeChange") 
+                //        this.viewerState.animationChange.splice(0, 1); 
+                //}
                 this.viewerState.animationChange.push({index:-1, operation:"timeChange", time: parsedMessage.time});
                 this.viewerState.currentAnimationTime = parsedMessage.time;
                 this.viewerState.setAnimationsNeedUpdate(true)
