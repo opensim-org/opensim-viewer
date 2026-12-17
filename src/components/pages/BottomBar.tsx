@@ -184,7 +184,8 @@ const BottomBar = React.forwardRef(function CustomContent(
     // Calculate current percentage for slider
     const getCurrentPercentage = (): number => {
       if (viewerState.currentAnimationIndices.length === 0 || totalDuration === 0) return 0;
-      return (viewerState.currentAnimationTime / totalDuration) * 100;
+      const startTime = curState.viewerState.animationStartTimes[dollyIndexInAnimations] ?? 0;
+      return ((viewerState.currentAnimationTime - startTime) / totalDuration) * 100;
     };
 
     // Format value for slider tooltip
