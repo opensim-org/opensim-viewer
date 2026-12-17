@@ -33,6 +33,7 @@ class MultiMixerTimeline {
   }
 
   setRange(start: number, end: number): void {
+    console.log("Setting timeline range: start =", start, ", end =", end);
     this.start = start;
     this.end = end;
     this.time = THREE.MathUtils.clamp(this.time, this.start, this.end);
@@ -81,6 +82,7 @@ class MultiMixerTimeline {
     const curState = this.guiState!;
     const direction = curState.guiAnimationReverse ? -1 : 1;
     const dDelta = delta * curState.guiAnimationSpeed * direction
+    console.log("Updating timeline with delta:", delta, "start:", this.start, "end:", this.end, "current time:", this.time, "dDelta:", dDelta);
     if (curState.viewerState.animating && this.end > this.start) {
       const span = this.end - this.start;
       const next = this.time + dDelta;
@@ -108,6 +110,7 @@ class MultiMixerTimeline {
     const touched = new Set<THREE.AnimationMixer>();
     const curState = this.guiState!;
     const indices = curState.viewerState.currentAnimationIndices;
+    console.log("Applying time:", this.time, "to mixers for indices:", indices);
     this.mixers.forEach((mixer, idx) => {
       if (mixer === undefined) return;
       if (indices!.indexOf(idx) === -1) return; // only start if in current indices
@@ -281,7 +284,7 @@ const OpenSimGUIScene: React.FC<OpenSimSceneProps> = ({ currentModelPath, suppor
         console.log("Animation change detected:", change, "change index:", change.index, "operation:", change.operation);
         console.log("*************************************************************************************************");
         if (curState.viewerState.animationChange.length > 1) {
-          console.warn("Multiple animation changes detected, processing only the first one. Remaining changes will be processed in subsequent renders.");
+          console.warn("Multiple animation changes detected, processing only the first one of ", curState.viewerState.animationChange.length, ". Remaining changes will be processed in subsequent renders.");
         }
         if (change.operation === "add" || change.operation === "update") {
           if (curState.viewerState.animations[change.index]) 
@@ -297,11 +300,13 @@ const OpenSimGUIScene: React.FC<OpenSimSceneProps> = ({ currentModelPath, suppor
           }
         }
         else if (change.operation === "start") {
+          console.log("Starting animation with startTime:", change.startTime, "and endTime:", change.endTime);
           if (change.startTime !== undefined) timeline.seek(change.startTime);
           if (change.endTime !== undefined) timeline.setRange(change.startTime, change.endTime);
           timeline.startAnimation();
         }
         else if (change.operation === "timeChange"){
+          console.log("Seeking animation to time:", change.time, "due to timeChange operation");
           timeline.seek(change.time);
         }
         else if (change.operation === "animationsChanged") {
@@ -376,7 +381,7 @@ const OpenSimGUIScene: React.FC<OpenSimSceneProps> = ({ currentModelPath, suppor
             applyAnimationColors();
 
             // Update UI elements
-            const newFrame = Math.trunc((externalTime / duration) * 100);
+            const newFrame = duration===0? 0 : Math.trunc((externalTime / duration) * 100);
             if (newFrame !== curState.currentFrame) {
               curState.setCurrentFrame(newFrame);
             }
@@ -417,7 +422,7 @@ const OpenSimGUIScene: React.FC<OpenSimSceneProps> = ({ currentModelPath, suppor
             viewerState.setCurrentAnimationTime(currentTime);
             curState.setTimeGUIAnimation(currentTime);
             // Update slider frame
-            const newFrame = Math.trunc((currentTime / duration) * 100);
+            const newFrame = duration===0? 0 : Math.trunc((currentTime / duration) * 100);
             if (newFrame !== curState.currentFrame) {
               curState.setCurrentFrame(newFrame);
             }
@@ -432,7 +437,7 @@ const OpenSimGUIScene: React.FC<OpenSimSceneProps> = ({ currentModelPath, suppor
             applyAnimationColors();
 
             // Update slider frame to match
-            const newFrame = Math.trunc((viewerState.currentAnimationTime / duration) * 100);
+            const newFrame = duration===0? 0 : Math.trunc((viewerState.currentAnimationTime / duration) * 100);
             if (newFrame !== curState.currentFrame) {
               curState.setCurrentFrame(newFrame);
             }
