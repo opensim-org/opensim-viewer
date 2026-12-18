@@ -561,7 +561,6 @@ export const SceneTreeSortable = forwardRef<SceneTreeSortableHandle, SceneTreeSo
                 setContextMenu(null);
               }}
             >
-              Remove Node
             </MenuItem>
           )}
         </Menu>
