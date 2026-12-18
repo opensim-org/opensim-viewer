@@ -61,6 +61,16 @@ export class ViewerState {
     isProcessingVideo: boolean
     videoRecorderBaseDimension: number
     videoRecorderPreserveAspectRatio: boolean
+
+    isTrimmingMotion = false
+    videoRecorderNumLoops: number
+    videoRecorderStartTime: number
+    videoRecorderEndTime: number
+
+    // External time control for recording
+    isTimeControlledExternally: boolean
+    externalAnimationTime: number
+
     user_uuid: string
     // user preferences
     userPreferencesJsonPath: string = ''
@@ -90,12 +100,14 @@ export class ViewerState {
     // update control
     sceneVersion: number
     // cameras
+    defaultCamera: Camera | null
     cameras: Camera[]
     targets: Vector3[]
     currentCameraIndex: number
     // targets
     lookAtTarget: string
     saveCameraAndTarget: boolean // used to request control save current camera and target to this state
+    saveCameraName: string | undefined
     // camera Animations, sequences, then animations created by interpolating sequences
     cameraDollies: CameraDolly[]
     currentDollyIndex: number
@@ -103,16 +115,18 @@ export class ViewerState {
     animating: boolean
     animationSpeed: number
     animations: AnimationClip[]
-    animationStartTimes: number[] // parallel array to animations to track start time for each clip, needed for proper synchronization when multiple clips are playing  
+    isDollyAnimation: boolean[] = []
+    animationStartTimes: number[] // parallel array to animations to track start time for each clip, needed for proper synchronization when multiple clips are playing
     animationRoots: Object3D[] // roots for each animation clip
     currentAnimationIndices: number[]
     animationsNeedUpdate: boolean
-    animationChange: null | Object
+    animationChange: Object[]
+    camerasNeedUpdate: boolean
     currentAnimationTime: number
     forceAnimationUpdate: boolean;
 
-    // Environment holders
-    environmentGroup: Group | null
+    // Tripods place holder
+    tripodsGroup: Group | null
     constructor(
         currentModelPathState: string,
         featuredModelsFilePathState: string,
@@ -125,7 +139,7 @@ export class ViewerState {
         recordedVideoName: string,
         recordedVideoFormat: string,
         isRecordingVideo: boolean,
-        isProcessingVideo: boolean,
+        isProcessingVideo: boolean
     ) {
         this.userPreferences = observable({
             skyTexturePath: '',
@@ -149,7 +163,17 @@ export class ViewerState {
         this.showAspectRatioGuides = false
         this.videoRecorderBaseDimension = 1920
 
+        this.isTrimmingMotion = false
+        this.videoRecorderNumLoops = 1
+        this.videoRecorderStartTime = 0.0
+        this.videoRecorderEndTime = 1.0
+
         this.videoRecorderPreserveAspectRatio = true
+
+        // Initialize external time control properties
+        this.isTimeControlledExternally = false
+        this.externalAnimationTime = 0
+
         this.user_uuid = ''
         this.backgroundColor = new Color(0.12, 0.12, 0.12)
         this.backgroundImage = null
@@ -180,11 +204,13 @@ export class ViewerState {
         this.rotating = false;
         this.pending_key = ""
         this.sceneVersion = 0
+        this.defaultCamera = null
         this.cameras = []
         this.targets = []
         this.currentCameraIndex = -1
         this.lookAtTarget = ""
         this.saveCameraAndTarget = false;
+        this.saveCameraName = undefined;
         this.cameraDollies = []
         this.currentDollyIndex = -1
         this.animating = false
@@ -194,10 +220,11 @@ export class ViewerState {
         this.animationStartTimes = []
         this.currentAnimationIndices = []; // support multiple selection
         this.animationsNeedUpdate = false
-        this.animationChange = null
+        this.animationChange = []
         this.currentAnimationTime = 0
+        this.camerasNeedUpdate = false
         this.forceAnimationUpdate = false
-        this.environmentGroup = null
+        this.tripodsGroup = null
         makeObservable(this, {
             currentModelPath: observable,
             featuredModelsFilePath: observable,
@@ -227,7 +254,15 @@ export class ViewerState {
             showAspectRatioGuides: observable,
             setShowAspectRatioGuides: action,
             setVideoRecorderBaseDimension: action,
+            isTrimmingMotion: observable,
+            videoRecorderNumLoops: observable,
+            videoRecorderStartTime: observable,
+            videoRecorderEndTime: observable,
             videoRecorderPreserveAspectRatio: observable,
+            isTimeControlledExternally: observable,
+            externalAnimationTime: observable,
+            setIsTimeControlledExternally: action,
+            setExternalAnimationTime: action,
             userPreferencesJsonPath: observable,
             userPreferences: observable,
             setUserPreferencesJsonPath: action,
@@ -235,6 +270,10 @@ export class ViewerState {
             isProcessingVideo: observable,
             setIsProcessingVideo: action,
             setIsRecordingVideo: action,
+            setIsTrimmingMotion: action,
+            setVideoRecorderNumLoops: action,
+            setVideoRecorderStartTime: action,
+            setVideoRecorderEndTime: action,
             defaultFloorTextures: observable,
             skyVisible: observable,
             skyTextureIndex: observable,
@@ -256,6 +295,7 @@ export class ViewerState {
             setRotating: action,
             cameras: observable,
             setCamerasList: action,
+            deleteTripod: action,
             cameraDollies: observable,
             currentDollyIndex: observable,
             setCurrentDollyIndex: action,
@@ -270,7 +310,9 @@ export class ViewerState {
             sceneVersion: observable,
             setSceneVersion: action,
             animationsNeedUpdate: observable,
+            camerasNeedUpdate: observable,
             setAnimationsNeedUpdate: action,
+            setCamerasNeedUpdate: action,
             currentAnimationTime: observable,
             setCurrentAnimationTime: action,
             forceAnimationUpdate: observable,
@@ -342,6 +384,24 @@ export class ViewerState {
     setIsRecordingVideo(newState: boolean) {
         this.isRecordingVideo = newState
     }
+    setIsTrimmingMotion(newState: boolean) {
+        this.isTrimmingMotion = newState
+    }
+    setVideoRecorderNumLoops(newValue: number) {
+        this.videoRecorderNumLoops = newValue
+    }
+    setVideoRecorderStartTime(newValue: number) {
+        this.videoRecorderStartTime = newValue
+    }
+    setVideoRecorderEndTime(newValue: number) {
+        this.videoRecorderEndTime = newValue
+    }
+    setIsTimeControlledExternally(newState: boolean) {
+        this.isTimeControlledExternally = newState
+    }
+    setExternalAnimationTime(newTime: number) {
+        this.externalAnimationTime = newTime
+    }
     setLightColor(newColor: Color) {
         this.lightColor = newColor
     }
@@ -379,6 +439,9 @@ export class ViewerState {
     setUserPreferencesJsonPath(path: string) {
       this.userPreferencesJsonPath = path
     }
+    setDefaultCamera(cam: Camera) {
+        this.defaultCamera = cam
+    }
     setCamerasList(cameras: Camera[]) {
         this.cameras=cameras
     }
@@ -393,23 +456,32 @@ export class ViewerState {
     }
     addCameraDolly(newSequence:CameraDolly){
         this.cameraDollies.push(newSequence);
-        this.animations.push(this.createAnimationClipFromSequence(newSequence));
-        this.animationStartTimes.push(0); // default to 0, can be updated when play starts or when sequence is updated
-        this.animationRoots.push(this.cameras[0]);
-        this.addCurrentAnimationIndex(this.animations.length - 1);
+        const theClip = this.createAnimationClipFromSequence(newSequence);
+        this.animations.push(theClip);
+        this.isDollyAnimation.push(true)
+        this.animationStartTimes.push(this.getClipStartTime(theClip)); // Compute from clip
+        this.animationRoots.push(this.defaultCamera!); // Should be default camera
         this.setCurrentDollyIndex(this.cameraDollies.length - 1);
-        this.animationChange = {index:this.currentDollyIndex, operation:"add"};
+        const dollyAnimationIndex = this.animations.length - 1;
+        this.animationChange.push({index:dollyAnimationIndex, operation:"add"});
+        // remove from currentAnimationIndices any dolly animations
+        this.currentAnimationIndices = this.currentAnimationIndices.filter(index => !this.isDollyAnimation[index]);
+        // if we are adding a new dolly animation, we want to make sure it is included in the current animation indices
+        this.addCurrentAnimationIndex(dollyAnimationIndex);
         this.setAnimationsNeedUpdate(true);
 
     }
     updateCameraDolly(newSequence:CameraDolly){
         // update entry at  this.currentDollyIndex
+        //keep track of old name as it may have changed and we need to update the animation clip name as well
+        const oldName = this.cameraDollies[this.currentDollyIndex].name;
         this.cameraDollies.splice(this.currentDollyIndex, 1, newSequence);
         const theClip = this.createAnimationClipFromSequence(newSequence);
-        this.animations.splice(this.currentDollyIndex, 1, theClip);
-        this.animationStartTimes.splice(this.currentDollyIndex, 1, 0); // reset start time for updated clip
-        this.animationRoots.splice(this.currentDollyIndex, 1, this.cameras[0]);
-        this.animationChange = {index:this.currentDollyIndex, operation:"update"};
+        // find old dolly in animations by name and replace with new clip
+        const oldClipIndex = this.animations.findIndex(clip => clip.name === oldName);
+        this.animations.splice(oldClipIndex, 1, theClip);
+        this.animationStartTimes.splice(oldClipIndex, 1, this.getClipStartTime(theClip)); // reset start time for updated clip
+        this.animationChange.push({index:oldClipIndex, operation:"update"});
         this.setAnimationsNeedUpdate(true);
     }
     setAnimationList(animations: AnimationClip[]) {
@@ -447,6 +519,7 @@ export class ViewerState {
         for (let i = indicesToRemove.length - 1; i >= 0; i--) {
             const idx = indicesToRemove[i];
             this.animations.splice(idx, 1);
+            this.isDollyAnimation.splice(idx, 1);
             this.animationStartTimes.splice(idx, 1);
             this.animationRoots.splice(idx, 1);
             this.removeCurrentAnimationIndex(idx);
@@ -475,6 +548,15 @@ export class ViewerState {
         // Create an AnimationClip from saved KeyFrameCameras, add to ui
         return new AnimationClip(newSequence.name!, duration, [positionKF, orientationKF])
     }
+    getClipStartTime(clip: THREE.AnimationClip): number {
+        let start = Infinity;
+        for (const track of clip.tracks) {
+            if (track.times.length > 0) {
+            start = Math.min(start, track.times[0]); // times[] is sorted ascending
+            }
+        }
+        return start === Infinity ? 0 : start;
+    }
     async loadUserPreferences() {
         try {
             const response = await fetch(this.userPreferencesJsonPath);
@@ -496,11 +578,15 @@ export class ViewerState {
     }
     addCamera(camera: PerspectiveCamera, target: Vector3,
                 suggestedName: string | undefined,
-                setCurrent: boolean | undefined = true,
+                setCurrent: boolean | undefined = false,
                 preserveUuid: boolean = false) {
         const camClone = camera.clone()
-        if (suggestedName === undefined)
-            camClone.name = "Camera_"+this.cameras.length
+        if (suggestedName === undefined){
+            if (this.saveCameraName !== undefined && this.saveCameraName !== "" )
+                camClone.name = this.saveCameraName;
+            else
+                camClone.name = "Tripod_"+this.cameras.length
+        }
         else
             camClone.name = suggestedName;
         const uniqueName = this.getUniqueCameraName(camClone.name);
@@ -509,7 +595,7 @@ export class ViewerState {
             camClone.uuid = camera.uuid;
         this.cameras.push(camClone);
         this.targets.push(target.clone())
-        this.environmentGroup!.add(camClone);
+        this.tripodsGroup!.add(camClone);
         if (setCurrent!== false)
             this.currentCameraIndex = (this.cameras.length - 1);
         this.setSceneVersion(this.sceneVersion +1);
@@ -531,6 +617,11 @@ export class ViewerState {
         return uniqueName;
     }
 
+    addTripodAndTime(name: string) {
+        this.addCamera(this.defaultCamera as PerspectiveCamera, new Vector3(0, 0, 0), name);
+        return { tripodName: name, tripodTime: this.currentAnimationTime };
+    }
+
     deleteCurrentCamera() {
         const idx = this.currentCameraIndex;
         const cam = this.cameras[idx];
@@ -546,6 +637,24 @@ export class ViewerState {
         }
         this.setSceneVersion(this.sceneVersion +1);
     }
+    deleteTripod(cameraUuid: string) {
+        const idx = this.cameras.findIndex(camera => camera.uuid === cameraUuid);
+        if (idx === -1) return;
+
+        this.cameras[idx].removeFromParent();
+        this.cameras.splice(idx, 1);
+        this.targets.splice(idx, 1);
+
+        if (this.cameras.length === 0) {
+            this.setCurrentCameraIndex(-1);
+        } else if (idx < this.currentCameraIndex) {
+            this.setCurrentCameraIndex(this.currentCameraIndex - 1);
+        } else if (idx === this.currentCameraIndex) {
+            this.setCurrentCameraIndex(Math.min(idx, this.cameras.length - 1));
+        }
+
+        this.setSceneVersion(this.sceneVersion + 1);
+    }
     deleteCurrentDolly() {
         const idx = this.currentDollyIndex;
         const dolly = this.cameraDollies[idx];
@@ -559,7 +668,7 @@ export class ViewerState {
         this.animations.splice(idx, 1);
         this.animationRoots.splice(idx, 1);
         this.removeCurrentAnimationIndex(idx);
-        this.animationChange = {index:idx, operation:"delete"};
+        this.animationChange.push({index:idx, operation:"delete"});
         this.setAnimationsNeedUpdate(true);
     }
     addDollyAndCameras(newSequenceJson:CameraDolly, camerasJson: any[], targetsJson: any[]) {
@@ -673,8 +782,8 @@ export class ViewerState {
             this.addCamera(cam, tgt, cam.name, false, true);
         });
     }
-    setEnvironmentGroup(grp: Group) {
-        this.environmentGroup = grp;
+    setTripodsGroup(grp: Group) {
+        this.tripodsGroup = grp;
     }
     setSceneVersion(version: number) {
         this.sceneVersion = version;
@@ -687,6 +796,62 @@ export class ViewerState {
     }
     setForceAnimationUpdate(value: boolean) {
       this.forceAnimationUpdate = value;
+    }
+    setCamerasNeedUpdate(value: boolean) {
+      this.camerasNeedUpdate = value;
+      this.setSceneVersion(this.sceneVersion + 1); // Increment scene version when cameras need update
+    }
+    object3DAttributeChange(sceneObject: Object3D) {
+        // Force a MobX-visible update when Three.js objects mutate in-place (e.g., camera renames).
+        if (sceneObject.type === "PerspectiveCamera" || sceneObject.type === "OrthographicCamera") {
+            this.setCamerasNeedUpdate(true);
+        }
+    }
+    getModelOffsetsJson(scene:THREE.Scene) {
+        var offsets: any = {
+            "type": "transforms",
+             "positions": []
+        };
+        // find the scene node for modelsGroup and get the offsets for each model group in its parent
+        scene.traverse((child) => {
+            if (child.name.startsWith("Models")) {
+                const modelsGroup = child;
+                for (let i = 0; i < modelsGroup.children.length; i++) {
+                    const model = modelsGroup.children[i];
+                    offsets.positions.push({
+                        uuid: model.uuid,
+                        position: model.position.toArray()
+                    });
+                }
+            }
+        });
+        return JSON.stringify(offsets);
+    }
+    applyModelOffsetsFromJson(scene:THREE.Scene, offsetsJson: string) {
+        const offsets = JSON.parse(offsetsJson);
+        scene.traverse((child) => {
+            if (child.name.startsWith("Models")) {
+                const modelsGroup = child;
+                // If the number of offsets is less than the number of models, only apply to the available ones
+                for (let i = 0; i < modelsGroup.children.length && i < offsets.positions.length; i++) {
+                    const model = modelsGroup.children[i];
+                    const offset = offsets.positions[i];
+                    if (offset) {
+                        model.position.fromArray(offset.position);
+                    }
+                }
+            }
+        });
+    }
+    saveSceneSettingsToJson(options: any, scene:THREE.Scene | null, cameraTarget: Vector3 | null) {
+        const jsonSave = {
+            default_camera:  this.defaultCamera!.toJSON(),
+            camera_target: cameraTarget?.toArray(),
+            dolly_list: this.saveDolliesToJson(),
+            offsets: this.getModelOffsetsJson(scene!),
+            options: options
+        }
+        return jsonSave;
     }
 }
 

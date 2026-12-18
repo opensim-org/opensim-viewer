@@ -1,5 +1,5 @@
 import { makeObservable, observable, action } from 'mobx'
-import { AnimationClip, Group, PerspectiveCamera } from 'three'
+import { AnimationClip, Group, KeyframeTrack, PerspectiveCamera } from 'three'
 import { Light } from 'three'
 import { Box3, Object3D, Scene, Vector3, Matrix4 } from 'three'
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter';
@@ -8,7 +8,7 @@ import { saveAs } from 'file-saver';
 import { SkinnedMuscle } from './SkinnedMuscle'
 import ViewerState from './ViewerState'
 import SceneTreeModel from '../helpers/SceneTreeModel';
-
+import { OpenSimLoader } from './OpenSimLoader';
 export class ModelInfo {
     model_name: string | null
     desc: string | null
@@ -26,12 +26,18 @@ export class SnapshotProps {
     height: number
     preserve_aspect_ratio: boolean
     transparent_background: boolean
+    image_format: string
+    quality_level: string
+    aspect_ratio: string
     constructor(){
         this.size_choice = "screen"
         this.height = 600
         this.width = 800
         this.preserve_aspect_ratio = true
         this.transparent_background = false
+        this.image_format = "png"
+        this.quality_level = "1080p HD"
+        this.aspect_ratio = "16:9"
     }
 }
 
@@ -45,6 +51,13 @@ export class KeyFrameProps {
         this.target = target
     }
 }
+type TrackConstructor = new (
+  name: string,
+  times: ArrayLike<number>,
+  values: ArrayLike<number>,
+  interpolation?: number
+) => KeyframeTrack;
+
 export class ModelUIState {
     scene: Scene | Group |null
     isGuiMode: boolean
@@ -82,9 +95,10 @@ export class ModelUIState {
     guiAnimationSpeed: number = 1.0
     guiAnimationLoop: boolean = false
     guiAnimationReverse: boolean = false
-    showBottomBar: boolean = false;
-    showAspectRatioFunctionality: boolean = false;
+    showAspectRatioFunctionality: boolean = true;
+    isInRecordMode: boolean = false;
     visibleHelpers: boolean = true;
+    isInDollyEditMode: boolean = false;
     constructor(
         currentModelPathState: string
     ) {
@@ -133,6 +147,10 @@ export class ModelUIState {
             visibleHelpers: observable,
             debug: observable,
             setDebug: action,
+            isInRecordMode: observable,
+            setIsInRecordMode: action,
+            isInDollyEditMode: observable,
+            setIsInDollyEditMode: action
         })
         console.log("Created ModelUIState instance ", currentModelPathState);
         setTimeout(() => {
@@ -203,6 +221,12 @@ export class ModelUIState {
     setIsGuiMode(newGuiMode: boolean = false) {
         this.isGuiMode = newGuiMode;
     }
+    setIsInRecordMode(newValue: boolean = false) {
+        this.isInRecordMode = newValue;
+    }
+    setIsInDollyEditMode(newValue: boolean = false) {
+        this.isInDollyEditMode = newValue;
+    }
     getModernBrowserMode() {
         return this.isModernBrowser;
     }
@@ -271,7 +295,7 @@ export class ModelUIState {
         const theScene:Object3D = this.scene!;
         // traverse scene to find environment group, export to json
         // then add userData that contains Camera(s), other info
-        const envGroup = theScene.getObjectByName('OpenSim Environment');
+        const envGroup = theScene.getObjectByName('OpenSim Scene');
         if (envGroup) {
             var json = envGroup.toJSON();
             const blob = new Blob( [ JSON.stringify( json ) ], { type: 'application/json' } );
@@ -300,7 +324,8 @@ export class ModelUIState {
             this.scene?.add(object)
     }
     removeObject( object: Object3D ): void {
-        console.log(object);
+        // actually remove object from its parent
+        object.removeFromParent();
     }
     updatePath( pathUpdateJson: string ): void {
         //console.log(pathUpdateJson);
@@ -318,6 +343,7 @@ export class ModelUIState {
             //parent = this.scene;
         }
         parent.add(object)
+        console.log('Moved object '+object.name+' to parent '+parent.name);
     }
     getModelOffsetsJson() {
         var offsets: any = {
@@ -342,7 +368,10 @@ export class ModelUIState {
     handleSocketMessage(data: string) {
         var parsedMessage = JSON.parse(data);
         var msgOp = parsedMessage.Op
+        console.log("Received socket message with Op="+msgOp);
         if (parsedMessage.message_uuid === this.last_message_uuid)
+            return;
+        if (this.socket === null) // socket not yet initialized
             return;
         this.last_message_uuid = parsedMessage.message_uuid;
         switch(msgOp){
@@ -418,7 +447,7 @@ export class ModelUIState {
                 break;
             case "ReplaceGeometry":
                 // Placeholder since this doesn't appear in GUI
-                //editor.replaceGeometry(msg.geometries, msg.uuid);
+                this.replaceGeometry(parsedMessage.geometries, parsedMessage.uuid);
                 if (this.debug)
                     console.log(data);
                 break;
@@ -442,6 +471,7 @@ export class ModelUIState {
                 console.log("Receive ClearCurrentAnimation");
                 break;
             case "AddAnimationClip":
+            case "ReplaceAnimationClip":
                 this.guiHasAnimation = true;
                 // check for existing clip with same uuid?
                 for (let existingClip of this.viewerState.animations) {
@@ -451,7 +481,9 @@ export class ModelUIState {
                     }
                 }
                 // Create AnimationClips for the clip in the message,
+                this.processingSocketMessage = true;
                 this.createAnimationClipFromMessage(parsedMessage);
+                console.log("Finished AddAnimationClip with name "+parsedMessage.Clip.name);
                 break;
             case "SetCurrentAnimations":
                 this.viewerState.animating = false; 
@@ -466,9 +498,18 @@ export class ModelUIState {
                         }
                     }
                 }
+                console.log("Receive SetCurrentAnimations with "+animationIDs.length+" clips");
+                console.log("start, end times="+parsedMessage.anim_start+", "+parsedMessage.anim_end);
+                this.guiAnimationStartTime = parsedMessage.anim_start;
+                this.guiAnimationEndTime = parsedMessage.anim_end;
+                this.viewerState.animationChange.push({index:-1, 
+                    operation:"animationsChanged", 
+                    startTime: this.guiAnimationStartTime, 
+                    endTime: this.guiAnimationEndTime});
+                this.viewerState.setAnimationsNeedUpdate(true)
                 break;
             case "PlayAnimation":
-                //console.log("Receive PlayAnimation from time "+parsedMessage.start_time);
+                console.log("Receive PlayAnimation from time "+parsedMessage.start_time);
                 if (this.viewerState.animating){
                     // If we are animating, ignore play command, likely a redundant message
                     console.log(" Already animating, ignoring PlayAnimation command");
@@ -488,17 +529,22 @@ export class ModelUIState {
                 // }
                 this.guiAnimationLoop = parsedMessage.loop;
                 this.guiAnimationSpeed = parsedMessage.speed;
-                this.guiAnimationStartTime = parsedMessage.start_time;
-                this.guiAnimationEndTime = parsedMessage.end_time;
+                this.viewerState.currentAnimationTime = parsedMessage.start_time;
                 this.guiAnimationLoop = parsedMessage.loop;
                 this.guiAnimationReverse = parsedMessage.reverse;
                 this.viewerState.animating = true; 
-                this.viewerState.animationChange = {index:0, operation:"start"};
-                this.viewerState.setAnimationsNeedUpdate(true)
+                this.viewerState.animationChange.push({index:-1, operation:"start"});
+                this.viewerState.setAnimationsNeedUpdate(true);
                 break;
             case "AnimationTime":
                 //console.log("Receive AnimationTimeUpdate time="+parsedMessage.time);
-                this.viewerState.animationChange = {index:0, operation:"timeChange"};
+                console.log("Receive AnimationTimeUpdate time="+parsedMessage.time);
+                //if (this.viewerState.animating && this.viewerState.animationChange.length > 0){
+                //    const change = this.viewerState.animationChange[0] as {index:number, operation:string}
+                //    if (change.operation === "timeChange") 
+                //        this.viewerState.animationChange.splice(0, 1); 
+                //}
+                this.viewerState.animationChange.push({index:-1, operation:"timeChange", time: parsedMessage.time});
                 this.viewerState.currentAnimationTime = parsedMessage.time;
                 this.viewerState.setAnimationsNeedUpdate(true)
                 break;
@@ -508,7 +554,7 @@ export class ModelUIState {
             case "SetAnimationLoop":
                 this.guiAnimationLoop = parsedMessage.state;
                 // use index -1 to indicate all current animations
-                this.viewerState.animationChange = {index:-1, operation:"updateLooping"};
+                this.viewerState.animationChange.push({index:-1, operation:"updateLooping"});
                 this.viewerState.setAnimationsNeedUpdate(true);
                 break;
             case "HeartBeat":
@@ -544,21 +590,119 @@ export class ModelUIState {
         }, Infinity);
     }
 
-    createAnimationClipFromMessage(clipMessage: any) {
+    async loadAnimationClip(url:string): Promise<AnimationClip> {
+        const response = await fetch(url);
+        const json = await response.json();
+
+        return AnimationClip.parse(json);
+    }
+
+    appendKeyframes(
+        target: THREE.KeyframeTrack,
+        src: THREE.KeyframeTrack,
+        offset: number
+    ): void {
+        const tn = target.times.length;
+        const sn = src.times.length;
+
+        const times = new Float32Array(tn + sn);
+        times.set(target.times);
+        for (let i = 0; i < sn; i++) times[tn + i] = src.times[i] + offset;
+
+        const Values = target.values.constructor as new (n: number) => Float32Array;
+        const values = new Values(target.values.length + src.values.length);
+        values.set(target.values);
+        values.set(src.values, target.values.length);
+
+        target.times = times;
+        target.values = values;
+    }
+    // Function to stitch AnimationClips in place, preserving the base clip and appending new clips to it
+    async stitchInPlace(
+        base: THREE.AnimationClip,
+        urls: string[],
+        mixer?: THREE.AnimationMixer
+    ): Promise<THREE.AnimationClip> {
+
+        //console.log(`Stitching ${urls.length} animation clips into base clip ${base.name}`);
+        // Async part: load in parallel, order is preserved by Promise.all
+        const clips = await Promise.all(urls.map((u, index) => this.loadAnimationClip(u.substring(0, 8) + '.json')));
+
+        const byName = new Map(base.tracks.map((t) => [t.name, t]));
+        let offset = 0;
+
+        for (const clip of clips) {
+            for (const src of clip.tracks) {
+                const existing = byName.get(src.name);
+                if (existing) {
+                    this.appendKeyframes(existing, src, offset);
+                } else {
+                    // Track not in the base clip: add a shifted copy (a track, not a clip)
+                    const t = src.clone();
+                    //for (let i = 0; i < t.times.length; i++) t.times[i] += offset;
+                    base.tracks.push(t);
+                    byName.set(t.name, t);
+                }
+            }
+        }
+
+        base.duration = base.tracks[0].times[base.tracks[0].times.length-1]-base.tracks[0].times[0];
+
+        // The mixer caches bindings and interpolants per clip, so drop them
+        mixer?.uncacheClip(base);
+
+        return base;
+    }
+
+    createAnimationClipFromMessage(clipMessage: any) : AnimationClip {
         // Creating AnimationClip from clipMessage
         // We probably should check to avoid duplicates here
-        const clip = AnimationClip.parse(clipMessage.Clip); // This creates an AnimationClip instance
+        let clip = AnimationClip.parse(clipMessage.Clip);
+        //console.log(`Adding Animation Clip: Name=${clip.name}, Duration=${clip.duration}`);
         const startTime = this.getClipStartTime(clip);
-        this.viewerState.animations.push(clip);
-        this.viewerState.animationStartTimes.push(startTime);
-        const index = this.viewerState.animations.length - 1;
-        console.log(`Creating Animation Clip: Name=${clip.name}, Duration=${clip.duration}`);
-        const clipRoot = clipMessage.Root;
-        console.log(`  Root Object UUID: ${clipRoot}`);
-        this.viewerState.animationRoots.push(this.nodeDictionary[clipRoot]);
-        this.viewerState.animationChange = {index:index, operation:"add"};
+        var existingIndex = -1;
+        if (clipMessage.oldClip !== undefined) {
+            for (let existingClip of this.viewerState.animations) {
+                if (existingClip.uuid === clipMessage.oldClip) {
+                    existingIndex = this.viewerState.animations.indexOf(existingClip);
+                    this.viewerState.animations[existingIndex] = clip;
+                    this.viewerState.animationChange.push({index:existingIndex, operation:"update"});
+                    break;
+                }
+            }
+        }
+        else {
+            this.viewerState.animations.push(clip);
+            this.viewerState.isDollyAnimation.push(false);
+            existingIndex = this.viewerState.animations.length - 1;
+            const clipRoot = clipMessage.Root;
+            this.viewerState.animationRoots.push(this.nodeDictionary[clipRoot]);
+            this.viewerState.animationStartTimes.push(startTime);
+            this.viewerState.animationChange.push({index:existingIndex, operation:"add"});
+        }
+        const index = existingIndex
+        //console.log(`Creating Animation Clip: Name=${clip.name}, Duration=${clip.duration}`);
+        //console.log(`  Root Object UUID: ${clipRoot}`);
+        //console.log(`  Root Object Name: ${this.nodeDictionary[clipRoot]?.name}`);
         this.viewerState.setAnimationsNeedUpdate(true)
+        this.processingSocketMessage = false;
+        if (clipMessage.Clip.composite !== undefined && clipMessage.Clip.composite === true) {
+            //console.log(`Clip ${clip.name} is composite. Loading sub-clips...`);
+            this.stitchInPlace(clip, clipMessage.Clip.clip_uuids).then(() => {
+                console.log(`All sub-clips for ${clip.name} have been loaded and merged.`);
+                //console.log("XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX");
+                //console.log(`Finished loading sub-clips for ${clip.name}`);
+                //console.log(`Clip ${clip.name} now has ${clip.tracks.length} tracks and duration ${clip.duration}`);
+                //console.log(clip.tracks[0].name, clip.tracks[0].times.length, clip.tracks[0].values.length);
+                this.viewerState.animationChange.push({index:index, operation:"update"});
+                this.viewerState.setAnimationsNeedUpdate(true)
+            }).catch((error: any) => {
+                console.error(`Error loading sub-clips for ${clip.name}:`, error);
+            });
+        }
+        return clip;
     }
+    
     stopGUIAnimation() {
         const json = JSON.stringify({
         type: "Animation",
@@ -613,7 +757,7 @@ export class ModelUIState {
     // Process Path operations from GUI
     processPathEdit(pathEditJson: any) { 
         const pathOp = pathEditJson.SubOperation;
-        const pathObject = this.objectByUuid(pathEditJson.uuid);
+        //const pathObject = this.objectByUuid(pathEditJson.uuid);
         switch(pathOp) {
             case "refresh":
                 const updPoints = pathEditJson.points;
@@ -629,5 +773,12 @@ export class ModelUIState {
                 break;
             // TODO add more path edit operations here
         }
+    }
+    replaceGeometry(geometryJson: string, uuid: any) {
+        const geometryLoader = new OpenSimLoader();
+        const sceneObject = this.objectByUuid(uuid) as THREE.Mesh;
+        const newgeometries = geometryLoader.parseGeometries(geometryJson);
+        sceneObject.geometry.dispose();
+        sceneObject.geometry = newgeometries[uuid];
     }
 }
