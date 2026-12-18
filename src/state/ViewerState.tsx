@@ -295,6 +295,7 @@ export class ViewerState {
             setRotating: action,
             cameras: observable,
             setCamerasList: action,
+            deleteTripod: action,
             cameraDollies: observable,
             currentDollyIndex: observable,
             setCurrentDollyIndex: action,
@@ -635,6 +636,24 @@ export class ViewerState {
                 this.setCurrentCameraIndex(this.cameras.length-1)
         }
         this.setSceneVersion(this.sceneVersion +1);
+    }
+    deleteTripod(cameraUuid: string) {
+        const idx = this.cameras.findIndex(camera => camera.uuid === cameraUuid);
+        if (idx === -1) return;
+
+        this.cameras[idx].removeFromParent();
+        this.cameras.splice(idx, 1);
+        this.targets.splice(idx, 1);
+
+        if (this.cameras.length === 0) {
+            this.setCurrentCameraIndex(-1);
+        } else if (idx < this.currentCameraIndex) {
+            this.setCurrentCameraIndex(this.currentCameraIndex - 1);
+        } else if (idx === this.currentCameraIndex) {
+            this.setCurrentCameraIndex(Math.min(idx, this.cameras.length - 1));
+        }
+
+        this.setSceneVersion(this.sceneVersion + 1);
     }
     deleteCurrentDolly() {
         const idx = this.currentDollyIndex;

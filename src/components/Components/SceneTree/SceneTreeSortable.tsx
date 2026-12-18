@@ -21,6 +21,7 @@ import ChevronRightIcon from '@mui/icons-material/ChevronRight';
 import TripodIcon from '../TripodIcon';
 import SaveTwoToneIcon from '@mui/icons-material/SaveTwoTone';
 import FileOpenTwoToneIcon from '@mui/icons-material/FileOpenTwoTone';
+import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 
 import ViewInAr from '@mui/icons-material/ViewInAr';
 import PanoramaIcon from '@mui/icons-material/Panorama';
@@ -465,13 +466,33 @@ export const SceneTreeSortable = forwardRef<SceneTreeSortableHandle, SceneTreeSo
                     title: (
                       <span style={{ marginLeft: 10, display: 'inline-flex', alignItems: 'center' }}>
                         {node.title}
+                        {node.nodeType === 'camera' && (
+                          <IconButton
+                            size="small"
+                            aria-label={`Delete Tripod ${node.title}`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              removeTempHelper(scene);
+                              uiState.viewerState.deleteTripod(node.uuid);
+                              if (settingsNode?.uuid === node.uuid) {
+                                setSettingsNode(null);
+                                setSelectedPath(null);
+                                uiState.setSelected("");
+                                setTransformTargetFunction?.(null);
+                              }
+                            }}
+                            style={{ marginLeft: 8 }}
+                          >
+                            <DeleteOutlineIcon fontSize="small" />
+                          </IconButton>
+                        )}
                         {/* {node.subtitle && node.subtitle !== 'Group' && ` (${node.subtitle})`} */}
                         {node.title === 'WCS' && (
                           <IconButton size="small" onClick={(e) => { e.stopPropagation(); uiState.setShowGlobalFrame(!uiState.showGlobalFrame); }} style={{ marginLeft: 8 }}>
                             {node.object3D.visible ? <VisibilityIcon fontSize="small" /> : <VisibilityOffIcon fontSize="small" />}
                           </IconButton>
                         )}
-                        {node.object3D && node.type !== 'Group' && node.title !== 'Scene' && (
+                        {node.object3D && node.type !== 'Group' && node.title !== 'Scene' && node.nodeType !== 'camera' &&(
                           <IconButton size="small" onClick={(e) => { e.stopPropagation(); handleVisibilityToggle(node); }} style={{ marginLeft: 8 }}>
                             {node.object3D.visible ? <VisibilityIcon fontSize="small" /> : <VisibilityOffIcon fontSize="small" />}
                           </IconButton>
