@@ -89,15 +89,33 @@ const DollyEditorDialog: React.FC<Props> = ({ open, edit, onClose, uiState, cont
     updated[index] = {
       ...updated[index],
       [field]: value,
-      errors: { ...updated[index].errors, [field]: validate(field, value) }
     };
-    setEntries(updated);
+    setEntries(validateEntries(updated));
   };
 
   const validate = (field: keyof CameraEntry, value: string) => {
     if (field === 'name' && !value) return 'Camera name is required';
+    if (field === 'time') {
+      const time = Number(value);
+      if (!value.trim() || !Number.isFinite(time)) return 'Enter a valid time';
+      if (time < 0) return 'Time cannot be negative';
+    }
     return undefined;
   };
+
+  const validateEntries = (items: CameraEntry[]) => items.map((entry, index) => {
+    let timeError = validate('time', entry.time);
+    if (!timeError && index > 0 && Number(entry.time) <= Number(items[index - 1].time)) {
+      timeError = 'Time must be greater than the previous row';
+    }
+    return {
+      ...entry,
+      errors: {
+        name: validate('name', entry.name),
+        time: timeError,
+      },
+    };
+  });
 
   const addRow = () => {
     setEntries([
@@ -133,13 +151,7 @@ const DollyEditorDialog: React.FC<Props> = ({ open, edit, onClose, uiState, cont
   };
 
   const handleOk = () => {
-    const validated = entries.map((entry) => ({
-      ...entry,
-      errors: {
-        name: validate('name', entry.name),
-        time: validate('time', entry.time)
-      }
-    }));
+    const validated = validateEntries(entries);
 
     const hasErrors = validated.some((entry) =>
       entry.errors?.name || entry.errors?.time
@@ -234,18 +246,21 @@ const DollyEditorDialog: React.FC<Props> = ({ open, edit, onClose, uiState, cont
         <Table
           size="small"
           sx={{
+            width: '100%',
+            tableLayout: 'fixed',
             '& .MuiTableCell-root': {
               py: 0.25,
-              px: 0.75,
+              px: 0.25,
               fontSize: '0.8rem',
+              overflow: 'hidden',
             },
           }}
         >
           <TableHead>
             <TableRow>
-              <TableCell>Tripod Name</TableCell>
-              <TableCell>Time</TableCell>
-              <TableCell align="right">Action</TableCell>
+              <TableCell sx={{ width: '50%' }}>Tripod Name</TableCell>
+              <TableCell sx={{ width: '30%' }}>Time</TableCell>
+              <TableCell align="right" sx={{ width: '20%' }}>Action</TableCell>
             </TableRow>
           </TableHead>
           <TableBody>
@@ -258,7 +273,17 @@ const DollyEditorDialog: React.FC<Props> = ({ open, edit, onClose, uiState, cont
                     onChange={(e) => handleChange(index, 'name', e.target.value)}
                     fullWidth
                     error={!!entry.errors?.name}
-                    sx={{ fontSize: '0.8rem' }}
+                    sx={{
+                      width: '100%',
+                      minWidth: 0,
+                      fontSize: '0.8rem',
+                      '& .MuiSelect-select': {
+                        px: 0.75,
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                      },
+                    }}
                   >
                     {cameraOptions.map((name) => (
                       <MenuItem key={name} value={name} sx={{ fontSize: '0.8rem' }}>
@@ -280,7 +305,9 @@ const DollyEditorDialog: React.FC<Props> = ({ open, edit, onClose, uiState, cont
                     fullWidth
                     error={!!entry.errors?.time}
                     InputLabelProps={{ shrink: true }}
-                    sx={{ '& input': { fontSize: '0.8rem' } }}
+                    sx={{
+                      '& input': { fontSize: '0.8rem', px: 0.5 },
+                    }}
                   />
                   {entry.errors?.time && (
                     <Box component="div" sx={{ color: 'error.main', fontSize: 11 }}>
