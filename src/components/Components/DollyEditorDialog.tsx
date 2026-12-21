@@ -26,6 +26,7 @@ type CameraEntry = {
   id: string;
   name: string;
   time: string;
+  createdCameraUuid?: string;
   errors?: { name?: string; time?: string };
 };
 
@@ -86,8 +87,13 @@ const DollyEditorDialog: React.FC<Props> = ({ open, edit, onClose, uiState, cont
 
   const handleChange = (index: number, field: keyof CameraEntry, value: string) => {
     const updated = [...entries];
+    const entry = updated[index];
+    if (field === 'name' && entry.createdCameraUuid && value !== entry.name) {
+      uiState.viewerState.deleteTripod(entry.createdCameraUuid);
+      entry.createdCameraUuid = undefined;
+    }
     updated[index] = {
-      ...updated[index],
+      ...entry,
       [field]: value,
     };
     setEntries(validateEntries(updated));
@@ -139,6 +145,7 @@ const DollyEditorDialog: React.FC<Props> = ({ open, edit, onClose, uiState, cont
         id: Math.random().toString(36).substring(2, 9),
         name: suggestedName,
         time: `${tripodTime}`,
+        createdCameraUuid: uiState.viewerState.cameras.find(cam => cam.name === suggestedName)?.uuid,
         errors: {}
       }
     ]);
