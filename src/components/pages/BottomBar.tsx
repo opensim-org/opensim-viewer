@@ -252,18 +252,20 @@ const BottomBar = React.forwardRef(function CustomContent(
             </FormControl>
           </Grid>
           )}
-          <Grid item>
-            <FormControl margin="dense" size="small" variant="standard">
-              <IconButton
-                size="small"
-                color="primary"
-                value={'Animation'}
-                disabled={dollyIndexInAnimations === -1}
-                onClick={togglePlayAnimation}>
-                  {play?<PauseCircleTwoToneIcon/>:<PlayCircleTwoToneIcon/>}
-              </IconButton>
-            </FormControl>
-          </Grid>
+          {!curState.isGuiMode && (
+            <Grid item>
+              <FormControl margin="dense" size="small" variant="standard">
+                <IconButton
+                  size="small"
+                  color="primary"
+                  value={'Animation'}
+                  disabled={dollyIndexInAnimations === -1}
+                  onClick={togglePlayAnimation}>
+                    {play?<PauseCircleTwoToneIcon/>:<PlayCircleTwoToneIcon/>}
+                </IconButton>
+              </FormControl>
+            </Grid>
+          )}
           <Grid item>
             <FormControl margin="dense" size="small" sx={{minWidth: minWidthSlider}}>
               <NonAnimatedSlider
