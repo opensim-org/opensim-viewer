@@ -637,6 +637,11 @@ export class ViewerState {
         }
         this.setSceneVersion(this.sceneVersion +1);
     }
+    checkTripodReferences(cameraUuid: string) {
+        return this.cameraDollies.some(dolly =>
+            dolly.cameraFrames.some(frame => frame.cam_uuid === cameraUuid)
+        );
+    }
     deleteTripod(cameraUuid: string) {
         const idx = this.cameras.findIndex(camera => camera.uuid === cameraUuid);
         if (idx === -1) return;
