@@ -22,6 +22,7 @@ import TripodIcon from '../TripodIcon';
 import SaveTwoToneIcon from '@mui/icons-material/SaveTwoTone';
 import FileOpenTwoToneIcon from '@mui/icons-material/FileOpenTwoTone';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
+import InfoDialog from '../Dialogs/InfoDialog';
 
 import ViewInAr from '@mui/icons-material/ViewInAr';
 import PanoramaIcon from '@mui/icons-material/Panorama';
@@ -179,6 +180,7 @@ export const SceneTreeSortable = forwardRef<SceneTreeSortableHandle, SceneTreeSo
 
     const [contextMenu, setContextMenu] = useState<{ mouseX: number; mouseY: number; node: any; path: number[] } | null>(null);
     const [nodeToDelete, setNodeToDelete] = useState<{ node: any; path: number[] } | null>(null);
+    const [isTripodInfoOpen, setTripodInfoOpen] = useState(false);
     const [isSaveSceneSettingsDialogOpen, setSaveSceneSettingsDialogOpen] = useState(false);
     const outerDivRef = useRef<HTMLDivElement>(null);
 
@@ -473,6 +475,12 @@ export const SceneTreeSortable = forwardRef<SceneTreeSortableHandle, SceneTreeSo
                             onClick={(e) => {
                               e.stopPropagation();
                               removeTempHelper(scene);
+                              // Check if the tripod is referenced in any camera dollies before deleting
+                              const isReferenced = uiState.viewerState.checkTripodReferences(node.uuid);
+                              if (isReferenced) {
+                                setTripodInfoOpen(true);
+                                return;
+                              }
                               uiState.viewerState.deleteTripod(node.uuid);
                               if (settingsNode?.uuid === node.uuid) {
                                 setSettingsNode(null);
@@ -598,6 +606,17 @@ export const SceneTreeSortable = forwardRef<SceneTreeSortableHandle, SceneTreeSo
                 if (!nodeToDelete) return;
                 const { path, node } = nodeToDelete;
 
+                if (node.nodeType === 'camera') {
+                  removeTempHelper(scene);
+                  setNodeToDelete(null);
+                  if (uiState.viewerState.checkTripodReferences(node.uuid)) {
+                    setTripodInfoOpen(true);
+                  } else {
+                    uiState.viewerState.deleteTripod(node.uuid);
+                  }
+                  return;
+                }
+
                 // Remove current helper.
                 removeTempHelper(scene)
 
@@ -622,6 +641,11 @@ export const SceneTreeSortable = forwardRef<SceneTreeSortableHandle, SceneTreeSo
             </Button>
           </DialogActions>
         </Dialog>
+        <InfoDialog
+          open={isTripodInfoOpen}
+          text="This tripod can't be deleted because it is referenced by a camera dolly."
+          onClose={() => setTripodInfoOpen(false)}
+        />
         {
           isSaveSceneSettingsDialogOpen && (
             <SaveSceneSettingsDialog
