@@ -440,7 +440,7 @@ export class ModelUIState {
                 this.simulationTime = parsedMessage.time;
                 this.viewerState.currentAnimationTime = this.simulationTime;
                 this.processingSocketMessage = false;
-                console.log("Receive frame simulation time="+this.simulationTime);
+                //console.log("Receive frame simulation time="+this.simulationTime);
                 break;
             case "getOffsets":
                 this.sendText(this.getModelOffsetsJson());
@@ -483,7 +483,7 @@ export class ModelUIState {
                 // Create AnimationClips for the clip in the message,
                 this.processingSocketMessage = true;
                 this.createAnimationClipFromMessage(parsedMessage);
-                console.log("Finished AddAnimationClip with name "+parsedMessage.Clip.name);
+                //console.log("Finished AddAnimationClip with name "+parsedMessage.Clip.name);
                 break;
             case "SetCurrentAnimations":
                 this.viewerState.animating = false; 
@@ -500,8 +500,14 @@ export class ModelUIState {
                 }
                 console.log("Receive SetCurrentAnimations with "+animationIDs.length+" clips");
                 console.log("start, end times="+parsedMessage.anim_start+", "+parsedMessage.anim_end);
-                this.guiAnimationStartTime = parsedMessage.anim_start;
-                this.guiAnimationEndTime = parsedMessage.anim_end;
+                // if no current animations, clear timeline and animation change list
+                if (this.viewerState.currentAnimationIndices.length === 0){
+                    this.viewerState.animationChange = [];
+                }
+                else {
+                    this.guiAnimationStartTime = parsedMessage.anim_start;
+                    this.guiAnimationEndTime = parsedMessage.anim_end;
+                }
                 this.viewerState.animationChange.push({index:-1, 
                     operation:"animationsChanged", 
                     startTime: this.guiAnimationStartTime, 
@@ -565,7 +571,7 @@ export class ModelUIState {
                 this.viewerState.setAnimationsNeedUpdate(true);
                 break;
             case "HeartBeat":
-                console.log("Hearbeat received")
+                //console.log("Hearbeat received")
                 this.sendModelOffsets();
                 break;
         }

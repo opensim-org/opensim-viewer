@@ -20,9 +20,9 @@ interface OpenSimSceneProps {
 }
 
 class MultiMixerTimeline {
-  private time: number = 0;
-  private start: number = 0;
-  private end: number = 0;
+  private time: number = Number.NaN;
+  private start: number = Number.NaN;
+  private end: number = Number.NaN;
     
   private guiState: ModelUIState | null = null;
   private mixers: AnimationMixer[] = [];
@@ -33,14 +33,25 @@ class MultiMixerTimeline {
   }
 
   setRange(start: number, end: number): void {
-    console.log("Setting timeline range: start =", start, ", end =", end);
     this.start = start;
     this.end = end;
-    this.time = THREE.MathUtils.clamp(this.time, this.start, this.end);
+    this.time = Number.isFinite(this.time)
+      ? THREE.MathUtils.clamp(this.time, this.start, this.end)
+      : this.start;
+    console.log("Setting timeline range: start =", start, ", end =", end, "current time =", this.time);
+  }
+
+  reset(): void {
+    this.time = Number.NaN;
+    this.start = Number.NaN;
+    this.end = Number.NaN;
   }
 
   seek(time: number): void {
-    this.time = THREE.MathUtils.clamp(time, this.start, this.end);
+    // Range is NaN until setRange is called; clamping against it would make time NaN
+    this.time = Number.isFinite(this.start) && Number.isFinite(this.end)
+      ? THREE.MathUtils.clamp(time, this.start, this.end)
+      : time;
     //console.log("Seeking to time:", this.time, "within range [", this.start, ",", this.end, "]");
     const curState = this.guiState!;
     const indices = curState.viewerState.currentAnimationIndices;
@@ -82,7 +93,7 @@ class MultiMixerTimeline {
     const curState = this.guiState!;
     const direction = curState.guiAnimationReverse ? -1 : 1;
     const dDelta = delta * curState.guiAnimationSpeed * direction
-    console.log("Updating timeline with delta:", delta, "start:", this.start, "end:", this.end, "current time:", this.time, "dDelta:", dDelta);
+    //console.log("Updating timeline with delta:", delta, "start:", this.start, "end:", this.end, "current time:", this.time, "dDelta:", dDelta);
     if (curState.viewerState.animating && this.end > this.start) {
       const span = this.end - this.start;
       const next = this.time + dDelta;
@@ -107,10 +118,11 @@ class MultiMixerTimeline {
   }
 
   private apply(): void {
+    if (!Number.isFinite(this.time)) return; // no range/time set yet, don't push NaN into the mixers
     const touched = new Set<THREE.AnimationMixer>();
     const curState = this.guiState!;
     const indices = curState.viewerState.currentAnimationIndices;
-    console.log("Applying time:", this.time, "to mixers for indices:", indices);
+    //console.log("Applying time:", this.time, "to mixers for indices:", indices);
     this.mixers.forEach((mixer, idx) => {
       if (mixer === undefined) return;
       if (indices!.indexOf(idx) === -1) return; // only start if in current indices
@@ -278,17 +290,18 @@ const OpenSimGUIScene: React.FC<OpenSimSceneProps> = ({ currentModelPath, suppor
         setCurrentCamera(selectedCamera);
         set({ camera: selectedCamera });
       }
-      if (curState.viewerState.animationsNeedUpdate && curState.viewerState.animationChange.length > 0) {
-        //console.log("changes length:", curState.viewerState.animationChange.length, "animationsNeedUpdate:", curState.viewerState.animationsNeedUpdate);
-        const change = curState.viewerState.animationChange[0] as {index:number, operation:string, time: number, startTime: number, endTime: number};
-        console.log("Animation change detected:", change, "change index:", change.index, "operation:", change.operation);
-        console.log("*************************************************************************************************");
-        if (curState.viewerState.animationChange.length > 1) {
-          console.warn("Multiple animation changes detected, processing only the first one of ", curState.viewerState.animationChange.length, ". Remaining changes will be processed in subsequent renders.");
-        }
+      if (curState.viewerState.animationsNeedUpdate && curState.viewerState.animationChange.length === 0) {
+        console.log("No animation changes detected despite animationsNeedUpdate being true.");
+      }
+      // Process all queued changes in order. Mutating the queue or setting animationsNeedUpdate to true again
+      // doesn't re-run this effect, so anything left behind would be stuck.
+      while (curState.viewerState.animationsNeedUpdate && curState.viewerState.animationChange.length > 0) {
+        const change = curState.viewerState.animationChange.shift() as {index:number, operation:string, time: number, startTime: number, endTime: number};
+        console.log("Animation change detected, index:", change.index, "operation:", change.operation);
         if (change.operation === "add" || change.operation === "update") {
-          if (curState.viewerState.animations[change.index]) 
+          if (curState.viewerState.animations[change.index]) {
             createMixer(change.index);
+          }
         }
         else if (change.operation === "updateLooping") { // if updateLooping we don't create new mixers, reuse existing
           // nothing to do here, the looping state is handled in the animation playback logic
@@ -306,16 +319,20 @@ const OpenSimGUIScene: React.FC<OpenSimSceneProps> = ({ currentModelPath, suppor
           timeline.startAnimation();
         }
         else if (change.operation === "timeChange"){
-          console.log("Seeking animation to time:", change.time, "due to timeChange operation");
+          //console.log("Seeking animation to time:", change.time, "due to timeChange operation");
           timeline.seek(change.time);
         }
         else if (change.operation === "animationsChanged") {
-          timeline.setRange(change.startTime, change.endTime);
+          if (curState.viewerState.currentAnimationIndices.length > 0) {
+            timeline.setRange(change.startTime, change.endTime);
+          }
+          else
+             timeline.reset();
         }
-        curState.viewerState.animationChange.splice(0, 1); // Remove the processed change
-
-    }
+      }
+    if (curState.viewerState.animationsNeedUpdate && curState.viewerState.animationChange.length === 0) {
       curState.viewerState.setAnimationsNeedUpdate(false);
+    }
   }, [currentCamera, set, curState.viewerState.currentCameraIndex, 
         curState.viewerState.cameras, curState.viewerState.cameras.length, 
         curState.viewerState.animations, curState.viewerState.animationsNeedUpdate, 
@@ -417,7 +434,9 @@ const OpenSimGUIScene: React.FC<OpenSimSceneProps> = ({ currentModelPath, suppor
             applyAnimationColors();
 
             // Update animation time from the action
-            const currentTime = timeline.getTime();
+            // (timeline has no time until a range is set, fall back to the action's own time)
+            const timelineTime = timeline.getTime();
+            const currentTime = Number.isFinite(timelineTime) ? timelineTime : action.time;
             //console.log("Current Animation Time: ", currentTime);
             viewerState.setCurrentAnimationTime(currentTime);
             curState.setTimeGUIAnimation(currentTime);
