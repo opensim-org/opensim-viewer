@@ -167,6 +167,9 @@ const BottomBar = React.forwardRef(function CustomContent(
         const newTime = (percentage / 100) * currentAnimation.duration;
         viewerState.currentAnimationTime = newTime;
         curState.currentFrame = Math.trunc((newTime / currentAnimation.duration) * 100);
+        if (curState.isGuiMode) {
+          curState.setTimeGUIAnimation(newTime);   // move the GUI motion slider
+        }
         // Force the animation to update immediately when manually scrubbing
         if (!viewerState.animating) {
           // This will trigger the scene to update the animation pose
