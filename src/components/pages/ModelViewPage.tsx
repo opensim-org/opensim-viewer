@@ -16,20 +16,19 @@ import AddCameraDialog from "../Components/Dialogs/AddCameraDialog"
 import AddLightDialog from "../Components/Dialogs/AddLightDialog"
 import SceneTreeBridge from "../Components/SceneTree/SceneTreeBridge"
 import SceneTreeSortable, { SceneTreeSortableHandle } from "../Components/SceneTree/SceneTreeSortable"
-import DrawerMenu from "../Components/DrawerMenu";
-import OpenSimScene from "../Components/OpenSimScene";
+
 import OpenSimGUIScene from "../Components/OpenSimGUIScene";
 import { ModelInfo, ModelUIState } from "../../state/ModelUIState";
 import { observer } from "mobx-react";
 import { MyModelContext } from "../../state/ModelUIStateContext";
 import { useModelContext } from "../../state/ModelUIStateContext";
 import { useParams } from 'react-router-dom';
-import { CircularProgress } from "@mui/material";
+import { CircularProgress, Slider } from "@mui/material";
 import OpenSimHtmlLogo from '../Components/OpenSimLogo';
-
+import RecordModeOverlay from '../Components/RecordModeOverlay'
+import AnimationTimeline from './AnimationTimeline';
 import { Stats } from '@react-three/drei'
-import { Perf } from 'r3f-perf'
-
+import CaptureBridge from '../../view/Components/CaptureBridge'
 import { createTempHelper, removeTempHelper, updateTempHelperVisibility } from '../Components/SceneTree/SceneTreeSortable'
 
 import * as THREE from 'three';
@@ -44,6 +43,7 @@ import VideoRecorder from "../Components/VideoRecorder"
 // import GUI from 'lil-gui';
 import { Color} from 'three';
 import { TransformControls } from "@react-three/drei";
+import DropFileFullPage from "../Components/DropFileFullPage";
 
 
 // Aspect ratio utility functions
@@ -75,25 +75,6 @@ const getRecordingRect = (canvasWidth: number, canvasHeight: number, aspectRatio
 
   return { recWidth, recHeight, offsetX, offsetY };
 };
-
-
-const Main = styled("main", { shouldForwardProp: (prop) => prop !== "open" })<{
-  open?: boolean;
-}>(({ theme, open }) => ({
-  flexGrow: 1,
-  padding: theme.spacing(0),
-  transition: theme.transitions.create("margin", {
-    easing: theme.transitions.easing.sharp,
-    duration: theme.transitions.duration.leavingScreen,
-  }),
-  ...(open && {
-    transition: theme.transitions.create("margin", {
-      easing: theme.transitions.easing.easeOut,
-      duration: theme.transitions.duration.enteringScreen,
-    }),
-    marginLeft: 0,
-  }),
-}));
 
 export const addNewCamera = (
   name: string = 'NewCamera',
@@ -175,9 +156,6 @@ interface ViewerProps {
 export function ModelViewPage({url, embedded, noFloor}:ViewerProps) {
   const bottomBarRef = useRef<HTMLDivElement>(null);
   const videoRecorderRef = useRef(null);
-  // TODO: Move to a general styles file?
-  const leftMenuWidth = 60;
-  const drawerContentWidth = 250;
 
   const [canvasLoaded, setCanvasLoaded] = useState(false);
 
@@ -188,6 +166,25 @@ export function ModelViewPage({url, embedded, noFloor}:ViewerProps) {
   const treeRef = useRef<SceneTreeSortableHandle>(null);
   const [treeWidth, setTreeWidth] = useState(0);
   const openSimControlsRef = useRef<OpenSimControlHandle>(null);
+
+  const curState = useModelContext();
+  let { urlParam } = useParams();
+
+  const [uiState] = React.useState<ModelUIState>(curState);
+
+  const canvasWidth = "100vw";
+  const canvasHeight = uiState.isGuiMode ? "100vh" : "calc(100vh - 68px)";
+  const floatingButtonsContainerTop = uiState.isGuiMode ? "12px" : "80px";
+  const guiModeMarginTop = uiState.isGuiMode ? 0 : 68;
+  const [timelineValue, setTimelineValue] = useState(0);
+  const [, setBgndColor] = useState<Color>(new Color(0.7, 0.7, 0.7));
+
+  const [scene, setScene] = useState<THREE.Scene | null>(null);
+  const [camera, setCamera] = useState<THREE.Camera | null>(null);
+  const [transformTarget, setTransformTargetInternal] = useState<THREE.Object3D | null>(null);
+  const [transformMode, ] = useState<'translate' | 'rotate'>('translate');
+
+  const DropWrapper = uiState.isGuiMode ? React.Fragment : DropFileFullPage;
 
   useLayoutEffect(() => {
     const el = treeRef.current?.getWidth ? treeRef.current : null;
@@ -200,27 +197,37 @@ export function ModelViewPage({url, embedded, noFloor}:ViewerProps) {
     return () => ro.disconnect();
   }, []);
 
-  const [heightBottomBar, setHeightBottomBar] = useState(0);
+  useEffect(() => {
+    const path = uiState.viewerState.currentModelPath;
+    if (path && path !== "mt.json") {
+      localStorage.setItem("lastModelPath", path);
+    }
+  }, [uiState.viewerState.currentModelPath]);
 
-  const curState = useModelContext();
-  let { urlParam } = useParams();
+  useEffect(() => {
+    let pathToLoad: string | null = null;
 
-  const [uiState] = React.useState<ModelUIState>(curState);
-  const [menuOpen, setMenuOpen] = React.useState(false);
-  const [selectedTabName, setSelectedTabName] = React.useState<string>("File");
+    if (urlParam !== undefined) {
+      pathToLoad = decodeURIComponent(urlParam);
+      uiState.viewerState.setIsLocalUpload(false);
+    } else {
+      const savedPath = localStorage.getItem("lastModelPath");
+      if (savedPath) {
+        pathToLoad = savedPath;
 
-  const [displaySideBar, setDisplaySideBar ] = useState('inherit');
-  const [canvasWidth, setCanvasWidth] = useState("calc(100vw - " + (leftMenuWidth + (menuOpen ? drawerContentWidth : 0)) + "px)");
-  const [canvasHeight, setCanvasHeight] = useState("calc(100vh - 68px - " + heightBottomBar + "px)");
-  const [canvasLeft, setCanvasLeft] = useState(leftMenuWidth + (menuOpen ? drawerContentWidth : 0));
-  const [floatingButtonsContainerTop, setFloatingButtonsContainerTop] = useState("80px");
-  const [floatingButtonsContainerLeft, setFloatingButtonsContainerLeft] = useState("80px");
-  const [, setBgndColor] = useState<Color>(new Color(0.7, 0.7, 0.7));
+        // Preserve existing query parameters
+        const params = new URLSearchParams(window.location.search);
+        params.set("model", encodeURIComponent(savedPath));
 
-  const [scene, setScene] = useState<THREE.Scene | null>(null);
-  const [camera, setCamera] = useState<THREE.Camera | null>(null);
-  const [transformTarget, setTransformTargetInternal] = useState<THREE.Object3D | null>(null);
-  const [transformMode, ] = useState<'translate' | 'rotate'>('translate');
+        const newUrl = `${window.location.pathname}?${params.toString()}`;
+        window.history.replaceState(null, '', newUrl);
+      }
+    }
+
+    if (pathToLoad) {
+      uiState.viewerState.setCurrentModelPath(pathToLoad);
+    }
+  }, [urlParam, uiState.viewerState]);
 
   function isImmovableObject(name: string){
     return name==="Ground" || name.startsWith("Body");
@@ -236,28 +243,9 @@ export function ModelViewPage({url, embedded, noFloor}:ViewerProps) {
     }
     setTransformTargetInternal(customTarget)
   }
-  useEffect(() => {
-    if (bottomBarRef.current) {
-      const heightBottomBar = bottomBarRef.current.offsetHeight;
-      if(!curState.showBottomBar)
-        setHeightBottomBar(0);
-      else
-        setHeightBottomBar(bottomBarRef.current.offsetHeight);
-
-      setCanvasHeight("calc(100vh - " + heightBottomBar + "px)");
-    }
-  }, [curState.showBottomBar]);
 
   React.useEffect(() => {
     // Change interface if we are in GUI mode.
-    if (uiState.isGuiMode) {
-      setDisplaySideBar('none');
-      setCanvasWidth('100%');
-      setCanvasHeight('calc(100vh)');
-      setCanvasLeft(0);
-      setFloatingButtonsContainerTop("12px")
-      setFloatingButtonsContainerLeft("12px")
-    }
     setBgndColor(uiState.viewerState.backgroundColor);
   }, [uiState.viewerState.backgroundColor, uiState.isGuiMode]);
 
@@ -271,7 +259,12 @@ useEffect(() => {
     // Create fresh WebSocket
     if (uiState.isGuiMode && uiState.socket === null) {
       const socket = new WebSocket('ws://127.0.0.1:8002/visEndpoint');
-      socket.onopen = () => { uiState.setSocketHandle(socket); console.log("socket opened");}
+      socket.onopen = () => { uiState.setSocketHandle(socket); 
+        console.log("socket opened");
+        var json = JSON.stringify({
+               "type": "ViewerReady"});
+        uiState.sendText(json);
+      }
       socket.onmessage = function(evt) {
       //   //console.log(evt.data)
         uiState.handleSocketMessage(evt.data);
@@ -313,7 +306,7 @@ useEffect(() => {
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, []);
+  }, [curState]);
 
   if (urlParam!== undefined) {
     var decodedUrl = decodeURIComponent(urlParam);
@@ -330,33 +323,21 @@ useEffect(() => {
     }
   }, [curState.isModernBrowser]);
 
-  function toggleOpenMenu(name: string = "") {
-    // If same name, or empty just toggle.
-    if (name === selectedTabName || name === "") setMenuOpen(!menuOpen);
-    // If different name and not empty, if closed, open.
-    else if (name !== "" && !menuOpen) setMenuOpen(!menuOpen);
-    // Always store same name.
-    setSelectedTabName(name);
-  }
-
   return (
     <MyModelContext.Provider value={uiState}>
       <Box component="div">
         <CssBaseline />
-        <Main>
-          {!uiState.isGuiMode &&
-          <div id="opensim-modelview-sidebar" style={{display: displaySideBar}}>
-            <DrawerMenu
-              menuOpen={menuOpen}
-              selectedTabName={selectedTabName}
-              toggleOpenMenu={toggleOpenMenu}
-              uiState={uiState}
-              leftMenuWidth={leftMenuWidth}
-              drawerContentWidth={drawerContentWidth}
-            />
-          </div>
-          }
           <div id="canvas-container">
+            <>
+            {uiState.isInRecordMode && (
+              <RecordModeOverlay
+                videoRecorderRef={videoRecorderRef}
+                onRecordComplete={() => {
+                  console.log("Recording process finished");
+                  uiState.viewerState.setShowAspectRatioGuides?.(false);
+                }}
+              />
+            )}
             {curState.viewerState.recordedVideoAspectRatio && (curState.viewerState.isRecordingVideo || curState.viewerState.showAspectRatioGuides) && (
               (() => {
                 const canvasEl = document.getElementById('canvas-element');
@@ -375,19 +356,18 @@ useEffect(() => {
                   position: 'absolute' as const,
                   backgroundColor: 'rgba(0,0,0,0.4)',
                   pointerEvents: 'none' as const,
-                  zIndex: 1001,
+                  zIndex: 500,
                 };
 
                 return (
                   <>
-                    {/* Top overlay */}
-                    <div style={{ ...overlayStyle, top: 0, left: 0, width: '100%', height: offsetY }} />
+                    <div style={{ ...overlayStyle, top: guiModeMarginTop, left: '0%', width: '100%', height: offsetY }} />
                     {/* Bottom overlay */}
-                    <div style={{ ...overlayStyle, top: offsetY + recHeight, left: 0, width: '100%', height: canvasHeight - (offsetY + recHeight) }} />
+                    <div style={{ ...overlayStyle, top: guiModeMarginTop + offsetY + recHeight, left: '0%', width: '100%', height: canvasHeight - (offsetY + recHeight) }} />
                     {/* Left overlay */}
-                    <div style={{ ...overlayStyle, top: offsetY, left: 0, width: offsetX, height: recHeight }} />
+                    <div style={{ ...overlayStyle, top: guiModeMarginTop + offsetY, left: '0%', width: offsetX, height: recHeight }} />
                     {/* Right overlay */}
-                    <div style={{ ...overlayStyle, top: offsetY, left: offsetX + recWidth, width: canvasWidth - (offsetX + recWidth), height: recHeight }} />
+                    <div style={{ ...overlayStyle, top: guiModeMarginTop + offsetY, right: '0%', width: canvasWidth - (offsetX + recWidth), height: recHeight }} />
                   </>
                 );
               })()
@@ -400,9 +380,10 @@ useEffect(() => {
                   left: 0,
                   width: '100%',
                   height: '100%',
+                  display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
-                  backgroundColor: 'rgba(255, 255, 255, 0.8)', // Optional: semi-transparent background
+                  backgroundColor: 'rgba(255, 255, 255, 0.8)',
                   zIndex: 1000, // Ensure it's above the canvas
                 }}
               >
@@ -413,55 +394,58 @@ useEffect(() => {
                 videoRecorderRef={videoRecorderRef}
                 info={new ModelInfo(uiState.modelInfo.model_name, uiState.modelInfo.desc, uiState.modelInfo.authors)}
                 top={floatingButtonsContainerTop}
-                left={floatingButtonsContainerLeft}/>
-              <Canvas
-                id="canvas-element"
-                gl={{ alpha: true, autoClearColor: true, preserveDrawingBuffer: true }}
-                shadows="soft"
-                style={{
-                  width: canvasWidth,
-                  height: canvasHeight,
-                  left: canvasLeft,
-                  transition: "left 0.1s ease",
-                }}
-                camera={{ position: [.2, .1, .2], fov: 50 }}
-                onCreated={() => setCanvasLoaded(true)}
-              >
-              <Environment files="/assets/potsdamer_platz_1k.hdr"/>
-              <SceneTreeBridge onSceneReady={setScene} onCameraReady={setCamera} />
-              <fog attach="fog" color="lightgray" near={1} far={10000} />
-                {curState.isGuiMode ?
-                  <OpenSimGUIScene
+                left={"12px"}/>
+              <DropWrapper>
+                <Canvas
+                  id="canvas-element"
+                  gl={{ alpha: true, autoClearColor: true, preserveDrawingBuffer: true }}
+                  shadows="soft"
+                  style={{
+                    width: canvasWidth,
+                    height: canvasHeight,
+                  }}
+                  camera={{ position: [.2, .1, .2], fov: 50 }}
+                  onCreated={() => setCanvasLoaded(true)}
+                >
+                <Environment files="/assets/potsdamer_platz_1k.hdr"/>
+                <SceneTreeBridge onSceneReady={setScene} onCameraReady={setCamera} />
+                <CaptureBridge />
+                <fog attach="fog" color="lightgray" near={1} far={10000} />
+                  {curState.isGuiMode ?
+                    <OpenSimGUIScene
+                      currentModelPath={uiState.viewerState.currentModelPath}
+                      supportControls={true}
+                    />
+                  : <OpenSimGUIScene
                     currentModelPath={uiState.viewerState.currentModelPath}
                     supportControls={true}
-                  />
-                : <OpenSimScene
-                  currentModelPath={uiState.viewerState.currentModelPath}
-                  supportControls={true}
-                />}
-                <GizmoHelper alignment="bottom-right" margin={[100, 100]}>
-                  <GizmoViewport labelColor="white" />
-                </GizmoHelper>
-                <OpenSimControl ref={openSimControlsRef}/>
-                <axesHelper visible={uiState.showGlobalFrame} args={[20]} />
-                <VideoRecorder videoRecorderRef={videoRecorderRef}/>
-                {transformTarget && uiState.visibleHelpers && (
-                  <>
-                      <TransformControls object={transformTarget} mode={transformMode} />
-                  </>
-                )}
+                  />}
+                  <GizmoHelper alignment="bottom-right" margin={[100, 100]}>
+                    <GizmoViewport labelColor="white" />
+                  </GizmoHelper>
+                  <OpenSimControl ref={openSimControlsRef}/>
+                  <axesHelper visible={uiState.showGlobalFrame} args={[20]} />
+                  <VideoRecorder
+                      videoRecorderRef={videoRecorderRef}
+                      treeReference={treeRef}/>
+                  {transformTarget && uiState.visibleHelpers && (
+                    <>
+                        <TransformControls object={transformTarget} mode={transformMode} />
+                    </>
+                  )}
 
-                {uiState.selected && (
-                  <CameraPreview selectedCameraUuid={uiState.selected} marginRight={treeWidth} />
-                )}
+                  {uiState.selected && (
+                    <CameraPreview selectedCameraUuid={uiState.selected} marginRight={treeWidth} />
+                  )}
 
-                {curState.debug && (
-                  <>
-                    <Stats />
-                    { curState.isModernBrowser && Perf &&  (<Perf position="top-right" />) }
-                  </>
-                )}
-              </Canvas>
+                  {curState.debug && (
+                    <>
+                      <Stats />
+                      { curState.isModernBrowser && Perf &&  (<Perf position="top-right" />) }
+                    </>
+                  )}
+                </Canvas>
+              </DropWrapper>
 
               <AddCameraDialog
                 open={addCameraDialogOpen}
@@ -487,19 +471,22 @@ useEffect(() => {
                 parent={treeRef.current?.selectedNode() ?? null}
               />
 
-              {curState.showBottomBar && (
+              {curState.isInDollyEditMode && (
               <BottomBar
                 ref={bottomBarRef}
                 animationPlaySpeed={1.0}
                 animating={uiState.viewerState.animating}
-                animationList={uiState.viewerState.animations}/>
+                animationList={uiState.viewerState.animations}
+                controlsRef={openSimControlsRef.current}
+              />)}
+              {!uiState.isGuiMode && uiState.viewerState.animations.length > 0 && (
+                <AnimationTimeline uiState={uiState} rightOffset={treeWidth} />
               )}
-
               {scene && camera && (
                 <div
                   style={{
                     position: "absolute",
-                    top: 0,
+                    top: guiModeMarginTop,
                     right: 0,
                     zIndex: 1002,
                     height: canvasHeight,          // full canvas height
@@ -513,6 +500,7 @@ useEffect(() => {
                       ref={treeRef}
                       scene={scene}
                       camera={camera}
+                      controls={openSimControlsRef.current}
                       /* let it stretch to parent height */
                       height="100%"
                       onAddCameraClick={setAddCameraDialogOpen}
@@ -524,10 +512,9 @@ useEffect(() => {
                 </div>
               )}
 
-
+            </>
           </div>
           <OpenSimHtmlLogo/>
-        </Main>
       </Box>
     </MyModelContext.Provider>
   );

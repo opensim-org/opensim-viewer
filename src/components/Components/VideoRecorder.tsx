@@ -8,8 +8,17 @@ import { useSnackbar } from 'notistack';
 import { useTranslation } from 'react-i18next';
 import { useModelContext } from "../../state/ModelUIStateContext";
 import { getTimestamp } from "../../helpers/timeHelpers";
-import { PerspectiveCamera, WebGLRenderer } from 'three';
+import {WebGLRenderer} from 'three';
 import JSZip from 'jszip';
+import { SceneTreeSortableHandle } from "../Components/SceneTree/SceneTreeSortable"
+
+import {
+  drawWatermark,
+  loadWatermarkImage,
+  isWatermarkReady,
+  getWatermarkImage
+} from '../../helpers/watermarkUtils';
+import {inheritRendererCharacteristics} from "../../helpers/inheritRendererCharacteristics";
 
 // Extend Navigator interface to include deviceMemory
 interface NavigatorWithMemory extends Navigator {
@@ -23,6 +32,7 @@ type VideoRecorderRef = {
 
 type VideoRecorderViewProps = {
   videoRecorderRef: React.MutableRefObject<VideoRecorderRef | null>;
+  treeReference?: React.RefObject<SceneTreeSortableHandle> | null;
 };
 
 // Aspect ratio utility functions
@@ -51,11 +61,6 @@ function VideoRecorder(props: VideoRecorderViewProps) {
   const isRecordingRef = useRef(false);
   const animationDurationRef = useRef(0);
   const ffmpegLoadedRef = useRef(false);
-  const originalUpdateProjectionMatrixRef = useRef<(() => void) | null>(null);
-
-  // Store original camera state
-  const originalCameraAspectRef = useRef<number | null>(null);
-  const originalCameraMatrixRef = useRef<any>(null);
 
   // Offscreen renderer
   const offscreenRenderer = useRef<WebGLRenderer | null>(null);
@@ -68,6 +73,22 @@ function VideoRecorder(props: VideoRecorderViewProps) {
     } catch (error) {
       console.warn(`Failed to check local file ${url}:`, error);
       return false;
+    }
+  };
+
+  // Load watermark image
+  const loadWatermark = async () => {
+    try {
+      await loadWatermarkImage('/assets/opensimLogo23.png');
+      console.log('Watermark loaded successfully');
+    } catch (error) {
+      console.error('Failed to load watermark:', error);
+      if (curState.debug) {
+        enqueueSnackbar('Failed to load watermark image', {
+          variant: 'warning',
+          autoHideDuration: 5000
+        });
+      }
     }
   };
 
@@ -236,13 +257,14 @@ function VideoRecorder(props: VideoRecorderViewProps) {
         alpha: false,
         antialias: true
       });
+
+      // Inherit all characteristics from main renderer
+      inheritRendererCharacteristics(offscreenRenderer.current, gl);
     }
 
     // Set size for offscreen renderer
-
     offscreenRenderer.current.setSize(width, height);
     offscreenRenderer.current.setPixelRatio(1);
-    offscreenRenderer.current.setClearColor(0xffffff, 1);
 
     return { width, height, renderer: offscreenRenderer.current };
   };
@@ -271,7 +293,7 @@ function VideoRecorder(props: VideoRecorderViewProps) {
     return { cropWidth, cropHeight, offsetX, offsetY };
   };
 
-  // Capture frame using offscreen renderer
+  // Capture frame using offscreen renderer with watermark
   const captureFrameOffscreen = (): string | null => {
     try {
       if (!offscreenRenderer.current) return null;
@@ -281,7 +303,6 @@ function VideoRecorder(props: VideoRecorderViewProps) {
       offscreenRenderer.current.render(scene, camera);
 
       const ctx = offscreenRenderer.current.getContext();
-
       const buffer = new Uint8Array(width * height * 4);
       ctx.readPixels(0, 0, width, height, ctx.RGBA, ctx.UNSIGNED_BYTE, buffer);
 
@@ -307,23 +328,30 @@ function VideoRecorder(props: VideoRecorderViewProps) {
       baseCtx.putImageData(img, 0, 0);
 
       // Crop to target aspect ratio
-      const { cropWidth, cropHeight, offsetX, offsetY } =
-        computeCrop(width, height);
+      const { cropWidth, cropHeight, offsetX, offsetY } = computeCrop(width, height);
 
       const finalCanvas = document.createElement('canvas');
       finalCanvas.width = cropWidth;
       finalCanvas.height = cropHeight;
-
       const finalCtx = finalCanvas.getContext('2d')!;
 
+      // Draw the cropped portion first
       finalCtx.drawImage(
         baseCanvas,
         offsetX, offsetY, cropWidth, cropHeight,
         0, 0, cropWidth, cropHeight
       );
 
-      return finalCanvas.toDataURL('image/png');
+      // Draw watermark on the final cropped canvas using imported function
+      if (isWatermarkReady()) {
+        try {
+          drawWatermark(finalCtx, cropWidth, cropHeight, getWatermarkImage());
+        } catch (error) {
+          console.error('Failed to draw watermark:', error);
+        }
+      }
 
+      return finalCanvas.toDataURL('image/png');
     } catch (error) {
       console.error('Frame capture failed:', error);
       return null;
@@ -331,32 +359,25 @@ function VideoRecorder(props: VideoRecorderViewProps) {
   };
 
   const waitForNextFrame = async (ensureOffscreenSync: boolean = true): Promise<void> => {
-    return new Promise(async resolve => {
-      // Wait for main renderer frame
-      await new Promise<void>(r => {
-        requestAnimationFrame(() => {
-          requestAnimationFrame(() => r());
-        });
-      });
+    return new Promise<void>((resolve) => {
+      // Use requestAnimationFrame to capture the next frame
+      requestAnimationFrame(() => {
+        if (ensureOffscreenSync && offscreenRenderer.current) {
+          // Force offscreen renderer to render
+          offscreenRenderer.current.render(scene, camera);
 
-      if (ensureOffscreenSync && offscreenRenderer.current) {
-        // Force offscreen renderer to render
-        offscreenRenderer.current.render(scene, camera);
-
-        // Wait for offscreen renderer's frame
-        await new Promise<void>(r => {
+          // Use requestAnimationFrame again to ensure the render is complete,
           requestAnimationFrame(() => {
-            requestAnimationFrame(() => {
-              // Ensure GPU has processed all commands
-              const gl = offscreenRenderer.current?.getContext();
-              gl?.finish();
-              r();
-            });
+            // Ensure GPU has processed all commands
+            const gl = offscreenRenderer.current?.getContext();
+            gl?.finish();
+            resolve();
           });
-        });
-      }
-
-      resolve();
+        } else {
+          // If no offscreen sync needed, just resolve
+          resolve();
+        }
+      });
     });
   };
 
@@ -365,10 +386,13 @@ function VideoRecorder(props: VideoRecorderViewProps) {
       throw new Error('No frames captured');
     }
 
+    const numLoops = viewerState.videoRecorderNumLoops || 1;
+    const totalFrames = capturedFrames.current.length * numLoops;
+
     // Add validation for reasonable frame count
     const MAX_FRAMES = 3000; // ~100 seconds at 30fps
-    if (capturedFrames.current.length > MAX_FRAMES) {
-      throw new Error(`Too many frames (${capturedFrames.current.length}). Maximum supported: ${MAX_FRAMES}`);
+    if (totalFrames > MAX_FRAMES) {
+      throw new Error(`Too many frames (${totalFrames}). Maximum supported: ${MAX_FRAMES}`);
     }
 
     // Check device memory with type-safe approach
@@ -385,21 +409,26 @@ function VideoRecorder(props: VideoRecorderViewProps) {
     if (!loaded) throw new Error('FFmpeg not loaded');
 
     try {
-      // Write frames to FFmpeg
-      for (let i = 0; i < capturedFrames.current.length; i++) {
-        const response = await fetch(capturedFrames.current[i]);
-        const blob = await response.blob();
+      // Write frames to FFmpeg - duplicate frames for multiple loops
+      let frameIndex = 0;
+      for (let iter = 0; iter < numLoops; iter++) {
+        for (let i = 0; i < capturedFrames.current.length; i++) {
+          const response = await fetch(capturedFrames.current[i]);
+          const blob = await response.blob();
 
-        // Check blob size
-        if (blob.size === 0) {
-          throw new Error(`Frame ${i} is empty`);
-        }
+          // Check blob size
+          if (blob.size === 0) {
+            throw new Error(`Frame ${frameIndex} is empty`);
+          }
 
-        await ffmpeg.writeFile(`input${String(i).padStart(3, '0')}.png`, await fetchFile(blob));
+          const frameNumber = String(frameIndex).padStart(3, '0');
+          await ffmpeg.writeFile(`input${frameNumber}.png`, await fetchFile(blob));
+          frameIndex++;
 
-        // Progress notification for long recordings
-        if (i % 30 === 0) {
-          console.log(`Processed ${i}/${capturedFrames.current.length} frames`);
+          // Progress notification for long recordings
+          if (frameIndex % 30 === 0) {
+            console.log(`Processed ${frameIndex}/${totalFrames} frames (loop ${iter + 1}/${numLoops})`);
+          }
         }
       }
 
@@ -448,14 +477,17 @@ function VideoRecorder(props: VideoRecorderViewProps) {
     }
   };
 
-  const encodeFramesToGif = async () => {
+    const encodeFramesToGif = async () => {
     if (capturedFrames.current.length === 0) {
       throw new Error('No frames captured');
     }
 
+    const numLoops = viewerState.videoRecorderNumLoops || 1;
+    const totalFrames = capturedFrames.current.length * numLoops;
+
     const MAX_FRAMES = 500; // GIFs have lower limit
-    if (capturedFrames.current.length > MAX_FRAMES) {
-      throw new Error(`Too many frames for GIF (${capturedFrames.current.length}). Maximum supported: ${MAX_FRAMES}`);
+    if (totalFrames > MAX_FRAMES) {
+      throw new Error(`Too many frames for GIF (${totalFrames}). Maximum supported: ${MAX_FRAMES}`);
     }
 
     const ffmpeg = ffmpegRef.current;
@@ -463,17 +495,23 @@ function VideoRecorder(props: VideoRecorderViewProps) {
     if (!loaded) throw new Error('FFmpeg not loaded');
 
     try {
-      for (let i = 0; i < capturedFrames.current.length; i++) {
-        const response = await fetch(capturedFrames.current[i]);
-        const blob = await response.blob();
-        await ffmpeg.writeFile(`gif${String(i).padStart(3, '0')}.png`, await fetchFile(blob));
+      // Write frames to FFmpeg - duplicate frames for multiple loops
+      let frameIndex = 0;
+      for (let iter = 0; iter < numLoops; iter++) {
+        for (let i = 0; i < capturedFrames.current.length; i++) {
+          const response = await fetch(capturedFrames.current[i]);
+          const blob = await response.blob();
+          const frameNumber = String(frameIndex).padStart(3, '0');
+          await ffmpeg.writeFile(`gif${frameNumber}.png`, await fetchFile(blob));
+          frameIndex++;
+        }
       }
 
       let fps = viewerState.recordedVideoFPS || 30;
 
-      if (fps == 30)
+      if (fps === 30)
         fps = 25
-      if (fps == 60)
+      if (fps === 60)
         fps = 50
 
       await ffmpeg.exec(['-framerate', `${fps}`, '-i', 'gif%03d.png', '-vf', 'palettegen', 'palette.png']);
@@ -565,6 +603,9 @@ function VideoRecorder(props: VideoRecorderViewProps) {
   };
 
   useEffect(() => {
+    // Load watermark image
+    loadWatermark();
+
     // Pre-load FFmpeg and setup offscreen renderer
     loadFFmpeg().then(loaded => {
       if (loaded) {
@@ -576,15 +617,18 @@ function VideoRecorder(props: VideoRecorderViewProps) {
     setupOffscreenRenderer();
 
     const startRecording = async () => {
+      if (props.treeReference?.current) {
+        props.treeReference.current.close();
+      }
+
       const current = viewerState.currentAnimationIndices;
       if (current[0] === -1) {
         enqueueSnackbar(t('snackbars.no_animation_selected'), {
           variant: 'error',
-          autoHideDuration: 10000
+          autoHideDuration: 3000
         });
         return;
       }
-
 
       // Check if FFmpeg is loaded
       if (!ffmpegLoadedRef.current) {
@@ -607,26 +651,85 @@ function VideoRecorder(props: VideoRecorderViewProps) {
 
       const animationIndex = current[0];
       const animation = viewerState.animations[animationIndex];
+
+      if(!animation) {
+        enqueueSnackbar(t('snackbars.no_animation_selected'), {
+          variant: 'error',
+          autoHideDuration: 3000
+        });
+        return;
+      }
+
+      // Determine recording start and end times
+      let recordingStartTime = 0;
+      let recordingEndTime = animation.duration;
+      let isFullAnimation = true;
+
+      if (viewerState.isTrimmingMotion) {
+        // Use custom start and end times
+        const startTime = viewerState.videoRecorderStartTime || 0;
+        let endTime = viewerState.videoRecorderEndTime || animation.duration;
+
+        // Clamp end time to animation duration
+        endTime = Math.min(endTime, animation.duration);
+
+        // Validate times
+        if (startTime >= endTime) {
+          enqueueSnackbar('Start time must be less than end time', {
+            variant: 'warning',
+            autoHideDuration: 5000
+          });
+          return;
+        }
+
+        // Rounding to avoid floating point issues
+        const recordingDuration = Math.round((endTime - startTime) * 10) / 10;
+
+        if (recordingDuration < 0.1) {
+          enqueueSnackbar('Recording duration must be at least 0.1 seconds', {
+            variant: 'warning',
+            autoHideDuration: 5000
+          });
+          return;
+        }
+
+        recordingStartTime = startTime;
+        recordingEndTime = endTime;
+        isFullAnimation = false;
+      }
+
       const startTime = viewerState.animationStartTimes[animationIndex] || 0;
+
+      // For full animation recording, use the full duration minus start time offset
+      // For partial recording, use the specified segment duration
+      let effectiveDuration;
+      if (isFullAnimation) {
+        effectiveDuration = animation.duration - startTime;
+      } else {
+        effectiveDuration = recordingEndTime - recordingStartTime;
+      }
+
       curState.guiAnimationStartTime = startTime; // Reset animation start time
-      animationDurationRef.current = animation.duration - startTime; //account for non-zero start
+      animationDurationRef.current = effectiveDuration;
 
       // Setup offscreen rendering with correct dimensions and aspect ratio
       setupOffscreenRenderer();
 
-      // Reset to beginning
+      // Reset to beginning and render once
       viewerState.setCurrentAnimationTime(startTime);
       viewerState.forceAnimationUpdate = true;
       curState.setCurrentFrame(0);
 
-      // Wait for animation to reset and render
+      // Wait for animation to reset and render - this ensures the first frame is ready
       await waitForNextFrame(true);
 
-      startCaptureProcess();
+      // Start capture with the correct start time
+      startCaptureProcess(recordingStartTime, recordingEndTime, isFullAnimation);
     };
 
-    const startCaptureProcess = () => {
+    const startCaptureProcess = (recordingStartTime: number = 0, recordingEndTime: number = 0, isFullAnimation: boolean = true) => {
       const fps = viewerState.recordedVideoFPS || 30;
+      const numLoops = viewerState.videoRecorderNumLoops || 1;
 
       // Speed from currentState
       const animationSpeed = curState.guiAnimationSpeed;
@@ -642,7 +745,7 @@ function VideoRecorder(props: VideoRecorderViewProps) {
       }
 
       if (animationSpeed > 0) {
-        // Adjust duration based on speed
+        // Adjust duration based on speed - only for ONE loop
         effectiveDuration = animationDurationRef.current / animationSpeed;
       } else {
         // Speed is 0. Cancel recording.
@@ -655,8 +758,9 @@ function VideoRecorder(props: VideoRecorderViewProps) {
         return;
       }
 
-      // Calculate total frames based on effective duration
-      const totalFrames = Math.ceil(effectiveDuration * effectiveFps);
+      // Calculate frames for ONE loop only
+      const framesPerLoop = Math.ceil(effectiveDuration * effectiveFps);
+      const totalFrames = framesPerLoop * numLoops;
 
       // Validate total frames
       if (totalFrames > 5000) {
@@ -668,11 +772,17 @@ function VideoRecorder(props: VideoRecorderViewProps) {
 
       viewerState.setIsRecordingVideo(true);
       curState.guiAnimationLoop = false; // Stop any existing loops
-      curState.viewerState.animationChange = { index: 0, operation: "start" };
+      curState.viewerState.animationChange = [{ index: 0, operation: "start" }];
+
+      // Enable external time control
+      viewerState.isTimeControlledExternally = true;
       viewerState.animating = false; // avoid useFrame mixer advancing
       curState.viewerState.setAnimationsNeedUpdate(true);
 
-      enqueueSnackbar(t('snackbars.recording_video'), {
+      const loopMessage = numLoops > 1 ? ` for ${numLoops} loops` : '';
+      const segmentMessage = !isFullAnimation ? ` (${recordingStartTime.toFixed(2)}s to ${recordingEndTime.toFixed(2)}s)` : '';
+
+      enqueueSnackbar(`Recording${loopMessage}${segmentMessage}...`, {
         variant: 'info',
         persist: true,
         autoHideDuration: 10000
@@ -688,19 +798,37 @@ function VideoRecorder(props: VideoRecorderViewProps) {
       let animationStartTime = viewerState.animationStartTimes[animationIndex] || 0;
 
       const loop = async () => {
-        while (isRecordingRef.current && frameCount < totalFrames && captureErrors < MAX_ERRORS) {
-          // Calculate animation time based on speed
-          const animationTime = (frameCount / effectiveFps) * animationSpeed + animationStartTime;
 
-          // Set animation time
+        // Determine the segment duration for partial recording
+        const segmentDuration = isFullAnimation ? animationDurationRef.current : (recordingEndTime - recordingStartTime);
+
+        // Only capture ONE loop worth of frames
+        while (isRecordingRef.current && frameCount < framesPerLoop && captureErrors < MAX_ERRORS) {
+          // Calculate the time within the segment (0 to segmentDuration)
+          const timeInSegment = (frameCount / effectiveFps) * animationSpeed;
+
+          // Calculate the time within the current loop (0 to segmentDuration)
+          const timeInLoop = timeInSegment % segmentDuration;
+
+          // Calculate the absolute animation time
+          let animationTime;
+          if (isFullAnimation) {
+            // Full animation: start from animationStartTime and go forward
+            animationTime = timeInLoop + animationStartTime;
+          } else {
+            // Partial recording: start from recordingStartTime and go forward
+            animationTime = timeInLoop + recordingStartTime;
+          }
+
+          viewerState.externalAnimationTime = animationTime;
           viewerState.setCurrentAnimationTime(animationTime);
 
           // Calculate progress percentage based on actual frames captured vs total frames we expect to capture
-          const progressPercent = (frameCount / totalFrames) * 100;
+          const progressPercent = (frameCount / framesPerLoop) * 100;
           curState.setCurrentFrame(progressPercent);
 
-          // Wait for rendering to complete
-          await waitForNextFrame(true);
+          // Wait for rendering to complete - don't force offscreen sync here to avoid double rendering
+          await waitForNextFrame(false);
 
           // Capture frame using offscreen renderer
           const frame = captureFrameOffscreen();
@@ -710,12 +838,21 @@ function VideoRecorder(props: VideoRecorderViewProps) {
 
             // Log progress
             if (frameCount % 10 === 0) {
-              console.log(`Captured ${frameCount}/${totalFrames} frames (speed: ${animationSpeed}x)`);
+              const timeInfo = isFullAnimation ?
+                `time: ${(frameCount === 0 ? viewerState.currentAnimationTime : animationTime).toFixed(2)}s` :
+                `segment: ${(timeInLoop).toFixed(2)}/${segmentDuration.toFixed(2)}s`;
+              console.log(`Captured ${frameCount}/${framesPerLoop} frames - ${timeInfo}`);
             }
           } else {
             captureErrors++;
             console.error(`Frame capture failed (${captureErrors}/${MAX_ERRORS})`);
           }
+        }
+
+        // If we have frames captured and need multiple loops, store the loop count
+        if (capturedFrames.current.length > 0 && numLoops > 1) {
+          // We'll handle duplication during encoding
+          console.log(`Captured ${capturedFrames.current.length} frames for 1 loop. Will duplicate for ${numLoops} loops.`);
         }
 
         stopRecording();
@@ -729,6 +866,10 @@ function VideoRecorder(props: VideoRecorderViewProps) {
 
       closeSnackbar();
       isRecordingRef.current = false;
+
+      // Disable external time control
+      viewerState.isTimeControlledExternally = false;
+
       curState.finishRecording();
       enqueueSnackbar(t('snackbars.processing_video'), {
         variant: 'info',
@@ -787,7 +928,13 @@ function VideoRecorder(props: VideoRecorderViewProps) {
         }
 
         if (url) {
-          downloadFile(url, `${viewerState.recordedVideoName}_${timestamp}.${format}`);
+          // Format comes from video_name from the modal. So we have to insert the timestamp.
+          const fileExtension = `.${format}`;
+          const baseName = viewerState.recordedVideoName.endsWith(fileExtension)
+            ? viewerState.recordedVideoName.slice(0, -fileExtension.length)
+            : viewerState.recordedVideoName;
+
+          downloadFile(url, `${baseName}_${timestamp}${fileExtension}`);
           enqueueSnackbar(`Export successful: ${capturedFrames.current.length} frames`, {
             variant: 'success',
             autoHideDuration: 10000

@@ -5,10 +5,14 @@ import {
   Checkbox,
   Typography,
   MenuItem,
+  Button,
 } from "@mui/material";
 import { ModelUIState } from '../../../state/ModelUIState';
 import { observer } from 'mobx-react-lite';
 import { Color, MathUtils } from 'three'
+import CloudDownloadIcon from "@mui/icons-material/CloudDownload";
+
+import downloadFile from "../../../helpers/downloadFile";
 
 interface NodeSettingsPanelProps {
   selectedNode: any;
@@ -46,11 +50,11 @@ const NodeSettingsPanel: React.FC<NodeSettingsPanelProps> = observer(({
   };
 
   /** after editing any camera param we need to refresh the projection */
-  const refreshCamera = () => {
-    if (selectedNode.object3D?.updateProjectionMatrix) {
-      selectedNode.object3D.updateProjectionMatrix();
-    }
-  };
+  // const refreshCamera = () => {
+  //   if (selectedNode.object3D?.updateProjectionMatrix) {
+  //     selectedNode.object3D.updateProjectionMatrix();
+  //   }
+  // };
 
   return (
     <div
@@ -76,12 +80,16 @@ const NodeSettingsPanel: React.FC<NodeSettingsPanelProps> = observer(({
               return
             }
             const current_name = selectedNode.title ?? selectedNode.object3D?.name ?? ""
-            const helper = scene?.getObjectByName(current_name);
-            if (helper) {
-              helper.name = e.target.value + "_Helper"
+            const current_obj = scene?.getObjectByName(current_name);
+            if (current_obj) {
+              current_obj.name = e.target.value
             }
-            patch({ title: e.target.value })}
-          }
+            patch({ title: e.target.value })
+            // Callback into the UI state to indicate that this node is changed (only when an object is found).
+            if (current_obj) {
+              uiState.viewerState.object3DAttributeChange(current_obj);
+            }
+          }}
           style={{ marginBottom: 16 }}
           size="small"
         />
@@ -307,28 +315,6 @@ const NodeSettingsPanel: React.FC<NodeSettingsPanelProps> = observer(({
         </>
       )}
 
-      {selectedNode?.type === "PerspectiveCamera" && (
-        <>
-          <TextField
-            label="Field of view (°)"
-            type="number"
-            fullWidth
-            inputProps={{ min: 1, max: 179, step: 1 }}
-            value={selectedNode.fov ?? selectedNode.object3D?.fov ?? 50}
-            onChange={(e) => {
-              const v = parseFloat(e.target.value);
-              patch({
-                fov: v,
-                object3DProps: { fov: v },
-              });
-              refreshCamera();
-            }}
-            style={{ marginTop: 16 }}
-            size="small"
-          />
-        </>
-      )}
-
       {(selectedNode?.nodeType === "floor") && (
         <>
           <TextField
@@ -459,6 +445,45 @@ const NodeSettingsPanel: React.FC<NodeSettingsPanelProps> = observer(({
               />
       )}
 
+      {/* Model settings - download and remove Model */}
+      {selectedNode?.nodeType === "model" && (
+        <>
+          <Button
+            variant="contained"
+            color="primary"
+            startIcon={<CloudDownloadIcon />}
+            onClick={() => downloadFile(uiState.viewerState.currentModelPath)}
+            style={{ marginTop: 16 }}
+            fullWidth
+          >
+            Download GLTF File
+          </Button>
+
+          <Button
+            variant="contained"
+            color="error"
+            onClick={() => {
+              // Get the node to remove
+              const nodeToRemove = selectedNode.object3D || selectedNode;
+
+              // Remove from scene if it exists
+              if (scene && nodeToRemove.parent) {
+                nodeToRemove.parent.remove(nodeToRemove);
+              }
+
+              // Clear the selected node
+              setSelectedNode(null);
+
+              // If you need to trigger any additional cleanup or updates
+              updateNodeFn?.(null);
+            }}
+            style={{ marginTop: 16 }}
+            fullWidth
+          >
+            Close Model
+          </Button>
+        </>
+      )}
 
       {/* Position controls for lights and cameras */}
       {( selectedNode?.type === "PerspectiveCamera" ||

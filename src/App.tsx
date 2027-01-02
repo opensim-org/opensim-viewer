@@ -6,7 +6,7 @@ import '@aws-amplify/ui-react/styles.css';
 import { CssBaseline, ThemeProvider, useMediaQuery } from '@mui/material';
 import { useMediaQuery as useResponsiveQuery } from 'react-responsive';
 import screenfull from 'screenfull';
-import React, { useRef, useState } from 'react';
+import React, { useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import './App.css'
 import appTheme from './Theme'
@@ -24,6 +24,7 @@ import AboutPage from './components/pages/AboutPage';
 import ModelListPage from './components/pages/ModelListPage/ModelListPage';
 import { useModelContext } from './state/ModelUIStateContext';
 import DisableZoom from './disableZoom';
+import { Color } from 'three';
 // import awsconfig from './aws-exports';
 // Amplify.configure(awsconfig);
 
@@ -38,7 +39,6 @@ function App({ signOut, user }: WithAuthenticatorProps) {
   const isPortrait = useDeviceOrientation();
   const isSmallScreen = useMediaQuery('(max-width:600px)');
   const elementRef = useRef(null);
-  const [ displayAppBar, setDisplayAppBar ] = useState('inherit');
   const curState = useModelContext();
   const viewerState = curState.viewerState;
   const toggleFullscreen = () => {
@@ -59,6 +59,9 @@ function App({ signOut, user }: WithAuthenticatorProps) {
       // Parameter to set if the browser being used is modern or not.
       const cssParamModern = urlParams.get('modern')
 
+      const floorParam = urlParams.get('floor');
+
+      const bkgndParam = urlParams.get('bkgnd');
       // Set gui mode if parameter is present unless we already know in gui mode.
       if (cssParamGui === 'gui') {
         curState.setIsGuiMode(true);
@@ -70,25 +73,21 @@ function App({ signOut, user }: WithAuthenticatorProps) {
       } else {
         curState.setIsModernBrowser(true);
       }
+      if (floorParam === 'wood') {
+        curState.viewerState.textureIndex = 1;
+      }
+
+      if (bkgndParam === 'black') {
+        curState.viewerState.backgroundColor = new Color(0., 0., 0.);
+      }
 
     React.useEffect(() => {
       if (isSmallScreen && isPortrait && !curState.isGuiMode) {
         // Force landscape mode
         alert(t('app.switch_landscape'));
       }
-    }, [isSmallScreen, isPortrait, t]);
+    }, [isSmallScreen, isPortrait, t, curState.isGuiMode]);
 
-    // On file system we'll have a folder per model containing cached/versioned gltf, possibly .osim file, data files, display 
-    // preferences
-    // urls could be something like:
-    // The Desktop Application can retrieve (an API operation)
-    // without necessarily viewing online
-    //
-    ///models/  # will show list personal models
-    ///models/id/ = retrieve_model(id) # retrieve specfic model
-    ///viewer/ show model gallery of personal models, or stock models if not logged-in
-    ///viewer/url  show model specified by url in 3D view
-    ///viewer = redirect to viewer/DEFAULT_MODEL/ 
     // / current home page of opensim-viewer with upload and login options
     return (
         <ThemeProvider theme={viewerState.dark ? appTheme : lightTheme}>
@@ -111,7 +110,7 @@ function App({ signOut, user }: WithAuthenticatorProps) {
                             />
                             <Route
                                 path="/viewer/:urlParam?"
-                                element={<ModelViewPage />}
+                                element={<ModelViewPage/>}
                             />
                             <Route
                                 path="/log_in"
